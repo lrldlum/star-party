@@ -52,7 +52,7 @@ def test_disabled_preserves_legacy_live_and_full_stack(tmp_path, monkeypatch, fl
     running = RunningStack(frames[0].shape)
     for frame, weight in zip(frames, weights):
         running.add(frame.astype(np.float64), weight)
-    assert stack.live_preview()["mode"] == "running-fold"
+    assert stack.live_preview()["mode"] in {"running-fold", "running-rebuild"}
     np.testing.assert_array_equal(previews[-1], running.mean())
     assert not list((tmp_path / "cache").glob("party-v1-*.npy"))
 

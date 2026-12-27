@@ -2,13 +2,14 @@
 // frames will re-calibrate ("All my subs here · N" / "From now on") with the header checks the server ran
 // (POST /api/stacks/{id}/calibration/plan). Subs whose raw frame is gone are never offered for re-calibration.
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "./api";
 import { applyView, CAL_KINDS, type ApplyTo, type CalKind, type CalPlan } from "./partyFeatures";
 import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 import { Icon, PrimaryButton, useBottomPad } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 export type CalSource = "asiair" | "files" | "watch";
 export type CalStart = { kind: CalKind; source: CalSource; applyTo: ApplyTo; frames: number; matches: number };
@@ -157,7 +158,7 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   scrim: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: colors.backdrop },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "88%", backgroundColor: colors.sheet, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderColor: colors.hair, paddingTop: 8 },
   grab: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2 },
@@ -202,4 +203,4 @@ const st = StyleSheet.create({
   sbtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 13.5 },
   rawLine: { color: colors.ink2, fontFamily: font.sb, fontSize: 12.5, marginTop: 10 },
   note: { color: colors.ink3, fontFamily: font.r, fontSize: 12, lineHeight: 16, marginTop: 10 },
-});
+}));

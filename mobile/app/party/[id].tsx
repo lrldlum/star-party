@@ -26,6 +26,9 @@ import { changePartyTarget, joinParty, leaveParty, renameParty, type PartyMember
 import { PartyChat } from "../../src/PartyChat";
 import { cleanName, displayName, inviteText, nameError, NAME_MAX } from "../../src/partyName";
 import { SPECTATOR_REVOKE, SPECTATOR_SHARE, spectatorShareMessage, spectatorWatchUrl, type SpectatorLinkStatus } from "../../src/spectatorLink";
+import { WalkupQrNative } from "../../src/WalkupQrNative";
+import { WALKUP_QR_LABEL, walkupWatchUrl } from "../../src/walkupQr";
+import { useNightMode } from "../../src/NightMode";
 import { PartyLifecycle } from "../../src/PartyLifecycle";
 import { StackLookPanel } from "../../src/StackLookPanel";
 import { partyAfterLifecycle, partyPhase, showLivePill } from "../../src/partyUtils";
@@ -57,6 +60,8 @@ import { dashboardState, liveTimeLabel, plural, type TelemetryPayload } from "..
 import { formatExposureHours } from "../../src/plainLanguage";
 import { usePlainLanguage } from "../../src/usePlainLanguage";
 import { ZoomableLiveImage } from "../../src/ZoomableLiveImage";
+import { useSubArrivalMoments } from "../../src/useSubArrivalMoments";
+import { SubArrivalHost } from "../../src/SubArrivalToast";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
 import { PartyCalibrationCard } from "../../src/PartyCalibration";
@@ -64,11 +69,15 @@ import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrat
 import { calibrationEndpoint } from "../../src/calibrationSelection";
 import { leaderboardRowText, myBoardRow } from "../../src/partyFeatures";
 import { CompareSlider } from "../../src/CompareSlider";
+import { LiveCompareLayer } from "../../src/LiveCompareLayer";
 import { KIND_PLURAL, type CalKind } from "../../src/partyFeatures";
 import { ContributeBanner, CollectImagesHowto } from "../../src/ContributeBanner";
 import { COLLECT_IMAGES_LABEL, contributeWarning, partyHasMemberSubs, rigIsConnected } from "../../src/partyContribute";
 import { UncalibratedBadge, UncalibratedHelp } from "../../src/UncalibratedHelp";
 import { showsUncalibratedBadge } from "../../src/uncalibratedCopy";
+import { TheaterSession } from "../../src/TheaterSession";
+import { themedSheet } from "../../src/themedStyles";
+import { useAppearance } from "../../src/Appearance";
 
 const POLL_MS = 3000;
 
@@ -85,11 +94,15 @@ function useKeyboard() {
 
 export default function PartyRoom() {
   const params = useLocalSearchParams<{ id: string }>();
-  // The desktop shell never mounts the phone room, so its cal bar cannot appear here.
-  if (isDesktopHostShell() && Platform.OS === "web") {
-    return <><Stack.Screen options={{ headerShown: false }} /><DesktopContentFrame><StarboardLive partyId={String(params.id || "")} /></DesktopContentFrame></>;
+  // Web, including mobile browsers and narrow panes, uses the Observatory Glass live shell.
+  // Native phones keep PhonePartyRoom / PhoneImmersive. The web bundle still includes the
+  // phone room so the desktop-window phone layout markers stay in the shipped script.
+  const phoneRoom = Platform.OS !== "web" || isSameOriginWeb() || isDesktopHostShell() ? null : <PhonePartyRoom />;
+  if (!phoneRoom && (Platform.OS === "web" || isSameOriginWeb() || isDesktopHostShell())) {
+    const live = <StarboardLive partyId={String(params.id || "")} />;
+    return <><Stack.Screen options={{ headerShown: false }} />{isDesktopHostShell() ? <DesktopContentFrame>{live}</DesktopContentFrame> : live}</>;
   }
-  return <PhonePartyRoom />;
+  return phoneRoom ?? <PhonePartyRoom />;
 }
 
 function PhonePartyRoom() {
@@ -101,6 +114,8 @@ function PhonePartyRoom() {
   const bpad = useBottomPad();
   const asiairState = useAsiair();
   const reconnecting = useReconnecting();
+  const { resolved } = useAppearance();
+  const statusBar = resolved === "light" ? "dark" : "light";
 
   const roomRef = useRef<RoomState>(initialRoom());
   const [room, setRoom] = useState<RoomState>(roomRef.current);
@@ -111,6 +126,11 @@ function PhonePartyRoom() {
   const [rigId, setRigId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [spectatorOn, setSpectatorOn] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState("");
+  const [qrRevoked, setQrRevoked] = useState(false);
+  const [qrFull, setQrFull] = useState(false);
+  const nightMode = useNightMode();
   const [panel, setPanel] = useState<null | "rename" | "target" | "histogram">(null);
   const [liveTab, setLiveTab] = useState<"dashboard" | "frames" | "timeline">("dashboard");
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
@@ -142,6 +162,7 @@ function PhonePartyRoom() {
   const [chatCollapsed, setChatCollapsed] = useState(true);
   const [chromeHidden, setChromeHidden] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
+  const arrival = useSubArrivalMoments(data?.party?.stack ?? null, telemetry, id);
   const kbH = useKeyboard();
   // Live calibration (SPEC §2.1, screens 11-15)
   const [calOpen, setCalOpen] = useState(false);
@@ -200,6 +221,29 @@ function PhonePartyRoom() {
   }, [id]);
 
   const isMember = !!data?.party?.is_member;
+  useEffect(() => {
+    if (!qrOpen || !id) return;
+    let stop = false;
+    async function syncQr() {
+      try {
+        const status = await api(`/api/parties/${id}/spectator-link`) as SpectatorLinkStatus;
+        if (stop) return;
+        if (!status?.enabled) {
+          setSpectatorOn(false);
+          setQrUrl("");
+          setQrRevoked(true);
+          return;
+        }
+        const url = walkupWatchUrl(server || await getServer(), status);
+        setSpectatorOn(true);
+        setQrUrl(url);
+        setQrRevoked(!url);
+      } catch { /* keep the last QR until the next poll */ }
+    }
+    void syncQr();
+    const timer = setInterval(() => void syncQr(), 2000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [qrOpen, id, server]);
   useEffect(() => {
     if (!id) return;
     let stop = false;
@@ -267,7 +311,7 @@ function PhonePartyRoom() {
           if (viewerDropped(roomRef.current, roomRef.current.data?.viewer_id ?? null)) void load();
           return;
         }
-        if (d?.type === "chat" || d?.type === "delete") return; // PartyChat merges these itself
+        if (d?.type === "chat" || d?.type === "delete" || d?.type === "pin" || d?.type === "pin_delete") return; // chat and pins merge themselves
         if (d?.type === "party" && d?.event === "target") {
           // QA B4: drop the old stack on screen now (and any in-flight GET from before the change), then re-read.
           roomRef.current = applyTargetEvent(roomRef.current, d);
@@ -345,9 +389,40 @@ function PhonePartyRoom() {
     try {
       await api(`/api/parties/${id}/spectator-link`, { method: "DELETE" });
       setSpectatorOn(false);
+      setQrUrl("");
+      setQrRevoked(true);
       setNotice("Spectator link revoked");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not revoke the spectator link.");
+    }
+  }
+
+  async function openWalkupQr() {
+    try {
+      let status = await api(`/api/parties/${id}/spectator-link`) as SpectatorLinkStatus;
+      if (!status?.enabled) status = await api(`/api/parties/${id}/spectator-link`, { method: "POST" }) as SpectatorLinkStatus;
+      const url = walkupWatchUrl(server || await getServer(), status);
+      if (!url) throw new Error("Spectator link is unavailable.");
+      setSpectatorOn(true);
+      setQrUrl(url);
+      setQrRevoked(false);
+      setToolsOpen(false);
+      setQrOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the walk-up QR.");
+    }
+  }
+
+  async function rotateSpectatorLink() {
+    try {
+      const status = await api(`/api/parties/${id}/spectator-link/rotate`, { method: "POST" }) as SpectatorLinkStatus;
+      const url = walkupWatchUrl(server || await getServer(), status);
+      setSpectatorOn(!!status?.enabled);
+      setQrUrl(url);
+      setQrRevoked(!url);
+      setNotice("Spectator link rotated");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rotate the spectator link.");
     }
   }
 
@@ -431,7 +506,7 @@ function PhonePartyRoom() {
   if (!data) {
     return (
       <View style={[styles.screen, { paddingTop: ins.top + 4, paddingLeft: Math.max(12, ins.left), paddingRight: Math.max(12, ins.right) }]}>
-        <StatusBar style="light" />
+        <StatusBar style={statusBar} />
         <View style={styles.loadingBar}>
           <BackButton fallback="/party" variant="pill" />
           <Text style={styles.loadingText} numberOfLines={2}>{reconnecting ? RECONNECTING_TEXT : error || "Opening the room…"}</Text>
@@ -575,7 +650,12 @@ function PhonePartyRoom() {
         fit={true}
         topInset={topInset}
         onFrameAspect={setFrameAspect}
+        pinsEnabled={isMember}
+        pinRole={party.my_role || (party.is_host ? "host" : "contributor")}
+        pinsClosed={closed}
+        canModeratePins={!!party.is_host || party.my_role === "co-host"}
       />
+      <LiveCompareLayer stack={stack} server={server} width={layout.imageWidth} height={layout.imageHeight} dockBottom={layout.isLandscape ? 48 : 48} dockLeft={layout.hudPadL} />
       {calDone && stack?.before_url ? (
         <>
           {compareOn ? (
@@ -679,25 +759,42 @@ function PhonePartyRoom() {
   const integrationLine = dashView.empty ? "—" : formatExposureHours(dashView.integrationHours, plain.enabled);
   return (
     <View style={[styles.screen, { flexDirection: dash ? "column" : layout.direction, height: "100%", minHeight: 0 }]} testID={dash ? "live-dashboard" : (liveTab === "frames" && desktopShell ? FRAMES_FILL_LAYOUT : (layout.isLandscape ? "live-layout-landscape" : "live-layout-portrait"))}>
-      <StatusBar style="light" />
+      <StatusBar style={dash && resolved === "light" ? "dark" : "light"} />
       {dash ? (
         <>
         <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingTop: ins.top + 8, paddingHorizontal: 16, paddingBottom: 36 }} testID="live-dashboard-scroll">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <BackButton fallback="/party" variant="pill" />
-            <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
-              <Icon name="more" size={19} color={colors.ink} />
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <TheaterSession
+                imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+                title={party.target?.name || shortName}
+                live={showLivePill(party)}
+                subs={stack?.accepted_count ?? 0}
+                integration={integrationLine}
+                compactTrigger
+                showTrigger={!toolsOpen}
+                stack={stack}
+              />
+              <Pressable style={styles.moreBtn} onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" hitSlop={4}>
+                <Icon name="more" size={19} color={colors.ink} />
+              </Pressable>
+            </View>
           </View>
           <Text style={styles.dashKicker}>{(party.name || shortName)} · Live party</Text>
+          {party.is_host ? (
+            <Pressable testID="walkup-qr-open" onPress={() => void openWalkupQr()} style={{ marginBottom: 8, minHeight: 44, justifyContent: "center" }}>
+              <Text style={{ color: "#22D3D8", fontFamily: font.b }}>{WALKUP_QR_LABEL}</Text>
+            </Pressable>
+          ) : null}
           {party.failover?.you_can_handback ? (
             <Pressable testID="handback-host" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/handback`, { method: "POST" }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
+              <Text style={{ color: "#F2A65E", fontFamily: font.b }}>Primary host is back — reclaim the party</Text>
             </Pressable>
           ) : null}
           {party.failover?.you_can_take_over ? (
             <Pressable testID="takeover-party" onPress={() => void api(`/api/parties/${encodeURIComponent(String(id))}/failover`, { method: "POST", body: JSON.stringify({}) }).then(() => load())} style={{ marginBottom: 8 }}>
-              <Text style={{ color: "#FFB66E", fontFamily: font.b }}>Take over as co-host</Text>
+              <Text style={{ color: "#F2A65E", fontFamily: font.b }}>Take over as co-host</Text>
             </Pressable>
           ) : null}
           {warning.show ? (
@@ -746,7 +843,7 @@ function PhonePartyRoom() {
             </>
           )}
         </ScrollView>
-        <View style={{ backgroundColor: "#07111B" }}>
+        <View style={{ backgroundColor: colors.bg }}>
           <LiveTabs tab={liveTab} onChange={setLiveTab} />
           <PhoneTabBar force />
         </View>
@@ -775,6 +872,12 @@ function PhonePartyRoom() {
           onTabChange={setLiveTab}
           chat={chat}
           rejected={stack?.frame_notices || telemetry?.rejections || []}
+          members={members}
+          subCount={stack?.accepted_count}
+          onOpenTools={openTools}
+          onOpenCalibration={() => setCalOpen(true)}
+          calibrationLine={calBarT1}
+          onShare={() => { void Share.share({ message: inviteText(party, server) }).catch(() => {}); }}
         />
       )}
       <UncalibratedHelp visible={uncalOpen} onClose={() => setUncalOpen(false)} onAdd={() => { setUncalOpen(false); setCalOpen(true); }} />
@@ -929,6 +1032,7 @@ function PhonePartyRoom() {
                     <ListRow icon="share" label="Invite" value={`party #${party.id}`} testID="invite" onPress={() => Share.share({ message: inviteText(party, server) }).catch(() => {})} />
                     {party.is_host ? (
                       <>
+                        <ListRow icon="share" label={WALKUP_QR_LABEL} testID="walkup-qr-open" onPress={() => { void openWalkupQr(); }} />
                         <ListRow icon="share" label={SPECTATOR_SHARE} testID="spectator-share" onPress={() => { void shareSpectatorLink(); }} />
                         {spectatorOn ? <ListRow icon="share" label={SPECTATOR_REVOKE} testID="spectator-revoke" onPress={() => { void revokeSpectatorLink(); }} /> : null}
                       </>
@@ -1009,11 +1113,38 @@ function PhonePartyRoom() {
           </View>
         </View>
       </Modal>
+      <SubArrivalHost toast={arrival.toast} muted={arrival.muted} onMuted={arrival.setMuted} />
+      <WalkupQrNative
+        open={qrOpen}
+        url={qrUrl}
+        targetName={party.target?.name || shortName}
+        night={nightMode.night}
+        revoked={qrRevoked}
+        fullscreen={qrFull}
+        onClose={() => { setQrOpen(false); setQrFull(false); }}
+        onCopy={() => { void shareSpectatorLink(); }}
+        onRotate={() => { void rotateSpectatorLink(); }}
+        onToggleFullscreen={() => setQrFull((value) => !value)}
+      />
+      {dash ? null : (
+        <View pointerEvents="box-none" style={{ position: "absolute", right: 12, top: ins.top + 8, zIndex: 2 }}>
+          <TheaterSession
+            imageUrl={stack?.preview_url ? server + stack.preview_url : null}
+            title={party.target?.name || shortName}
+            live={showLivePill(party)}
+            subs={stack?.accepted_count ?? 0}
+            integration={integrationLine}
+            compactTrigger
+            showTrigger={!toolsOpen}
+            stack={stack}
+          />
+        </View>
+      )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   calChips: { position: "absolute", right: 12, bottom: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   calChip: { flexDirection: "row", alignItems: "center", gap: 5, height: 28, borderRadius: 14, paddingHorizontal: 10, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair },
   calChipText: { color: colors.ink, fontFamily: font.b, fontSize: 12 },
@@ -1021,7 +1152,7 @@ const styles = StyleSheet.create({
   calBarDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.acc },
   calBarText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
   calBarSub: { color: "#C5D0DE", fontFamily: font.r, fontSize: 12, marginTop: 1 },
-  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, minWidth: 44, borderRadius: 15, paddingHorizontal: 12, borderWidth: 1, borderColor: "rgba(34,211,216,0.55)", backgroundColor: "#102330" },
+  calBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, minWidth: 44, borderRadius: 16, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, backgroundColor: colors.surf },
   calBtnText: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
   calIco: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center" },
   calBadge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
@@ -1029,7 +1160,7 @@ const styles = StyleSheet.create({
   calWarn: { color: colors.warn, backgroundColor: colors.warnBg },
   calMuted: { color: colors.ink3, backgroundColor: colors.surf2 },
   screen: { flex: 1, backgroundColor: colors.bg },
-  dashKicker: { color: "#D5DEEA", fontFamily: font.b, fontSize: 12, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
+  dashKicker: { color: colors.ink2, fontFamily: font.b, fontSize: 12, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 8 },
   dashTitle: { color: colors.ink, fontFamily: font.xb, fontSize: 30, lineHeight: 36, marginTop: 2 },
   loadingBar: { flexDirection: "row", alignItems: "center", gap: 10, height: 44 },
   loadingText: { color: colors.ink2, fontSize: 14, fontFamily: font.m, flex: 1 },
@@ -1039,8 +1170,8 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
   metaText: { color: colors.ink2, fontSize: 12, lineHeight: 16, fontFamily: font.sb, flexShrink: 1 },
   moreBtn: { ...glassPill, width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  chatToggle: { alignSelf: "flex-end", minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: "rgba(7,17,27,0.82)", borderWidth: 1, borderColor: "#22D3D8", alignItems: "center", justifyContent: "center" },
-  chatToggleText: { color: "#F2F6FC", fontFamily: font.sb, fontSize: 15 },
+  chatToggle: { alignSelf: "flex-end", minHeight: 32, minWidth: 44, paddingHorizontal: 14, borderRadius: 16, backgroundColor: "rgba(24,26,31,0.86)", borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hair, alignItems: "center", justifyContent: "center" },
+  chatToggleText: { color: colors.ink, fontFamily: font.sb, fontSize: 13 },
   sheetBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "flex-end" },
   sheet: { backgroundColor: colors.sheet, borderTopWidth: 1, borderColor: colors.line2, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 8 },
   grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.line2, marginBottom: 10 },
@@ -1077,4 +1208,4 @@ const styles = StyleSheet.create({
   err: { color: colors.err, fontSize: 14, fontFamily: font.sb },
   textBtn: { paddingVertical: 8, alignItems: "center" },
   link: { color: colors.acc, fontSize: 15, fontFamily: font.sb },
-});
+}));

@@ -32,9 +32,6 @@ svg{display:block;flex:none}
 .tbar .mk{width:16px;height:16px;border-radius:5px;background:var(--pri-bg);color:var(--pri);display:grid;place-items:center}
 .tbar .mk svg{width:11px;height:11px}
 .tbar .sp{flex:1}
-.tbar .dots{display:flex;gap:8px}.tbar .dots i{width:12px;height:12px;border-radius:6px;display:block}
-.tbar .dots i:nth-child(1){background:#FF5F57}.tbar .dots i:nth-child(2){background:#FEBC2E}.tbar .dots i:nth-child(3){background:#28C840}
-.red .tbar .dots i:nth-child(1){background:#FF0000}.red .tbar .dots i:nth-child(2){background:#7A0000}.red .tbar .dots i:nth-child(3){background:#4D0000}
 /* ===== sidebar ===== */
 .side{position:absolute;left:0;top:32px;bottom:0;width:232px;z-index:10;display:flex;flex-direction:column;padding:14px 12px 12px;background:rgba(7,12,19,.72);border-right:1px solid var(--line);backdrop-filter:blur(18px)}
 .red .side{background:#000}

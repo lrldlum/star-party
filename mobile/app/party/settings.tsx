@@ -1,7 +1,7 @@
 // Party settings. Opens from the party switcher (the party list), not a sidebar item.
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { api } from "../../src/api";
 import { RigCompare } from "../../src/RigCompare";
@@ -14,6 +14,7 @@ import { withV5 } from "../../src/v5/withV5";
 import { isDesktopHostShell } from "../../src/hosting";
 import { SessionScheduleFields } from "../../src/SessionScheduleFields";
 import { formatStartsAt, fromLocalInput, scheduleError, sessionStartIso, toLocalInput } from "../../src/partySchedule";
+import { themedSheet } from "../../src/themedStyles";
 
 const VIS = [
   ["public", "Public", "Listed in search. Anyone can ask to join."],
@@ -26,6 +27,7 @@ function PartySettings() {
   const router = useRouter();
   const [party, setParty] = useState<any>(null);
   const [error, setError] = useState("");
+  const [resolvedId, setResolvedId] = useState(() => (id && /^\d+$/.test(String(id)) ? String(id) : ""));
   const [menu, setMenu] = useState<number | null>(null);
   const [voting, setVoting] = useState("");
   const [acquisition, setAcquisition] = useState("");
@@ -33,9 +35,20 @@ function PartySettings() {
   const [startLocal, setStartLocal] = useState("");
   const [endLocal, setEndLocal] = useState("");
   const load = useCallback(async () => {
-    if (!id) return;
+    let partyId = id && /^\d+$/.test(String(id)) ? String(id) : resolvedId;
+    if (!partyId) {
+      try {
+        const cur = await api("/api/parties/current");
+        partyId = String(cur?.party?.id ?? cur?.id ?? "");
+      } catch { partyId = ""; }
+      if (!/^\d+$/.test(partyId)) {
+        setError("Open a Star Party to change its settings.");
+        return;
+      }
+      setResolvedId(partyId);
+    }
     try {
-      const body = await api(`/api/parties/${encodeURIComponent(String(id))}`);
+      const body = await api(`/api/parties/${encodeURIComponent(partyId)}`);
       const next = body.party || body;
       setParty(next);
       setVoting(next.terms?.voting_policy || "");
@@ -46,7 +59,7 @@ function PartySettings() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load settings.");
     }
-  }, [id]);
+  }, [id, resolvedId]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   async function save(patch: Record<string, unknown>) {
@@ -147,7 +160,7 @@ function PartySettings() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent" },
   kicker: { color: colors.pri, fontFamily: font.b, fontSize: 11, letterSpacing: 1 },
   title: { color: colors.ink, fontFamily: font.b, fontSize: 28, marginTop: 4 },
@@ -163,6 +176,6 @@ const styles = StyleSheet.create({
   dotsText: { color: colors.ink, fontFamily: font.b, fontSize: 18, lineHeight: 20 },
   link: { color: colors.acc, fontFamily: font.b },
   err: { color: colors.err, marginTop: 8, fontFamily: font.r },
-});
+}));
 
 export default withV5(PartySettings, { art: "app" });

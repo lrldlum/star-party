@@ -90,6 +90,17 @@ class SubHeader:
         return asdict(self)
 
 
+def _seestar_instrument(header) -> str | None:
+    """Use TELESCOP / CREATOR only when they name a Seestar. Other CREATOR cards are software."""
+    from .seestar import model_from_text
+
+    for key in ("TELESCOP", "CREATOR"):
+        model = model_from_text(_text(header, key))
+        if model and model != "Seestar":
+            return model
+    return None
+
+
 def describe(header: fits.Header, shape: tuple[int, ...] | None = None) -> SubHeader:
     raw_type = (_text(header, "IMAGETYP", "FRAME", "FRAMETYP", default="light") or "light").lower()
     imagetyp = _IMAGETYP.get(raw_type, _IMAGETYP.get(raw_type.split()[0], "light") if raw_type else "light")
@@ -122,7 +133,7 @@ def describe(header: fits.Header, shape: tuple[int, ...] | None = None) -> SubHe
     else:
         width = int(_num(header, "NAXIS1", default=0) or 0)
         height = int(_num(header, "NAXIS2", default=0) or 0)
-    return SubHeader(
+    info = SubHeader(
         imagetyp=imagetyp,
         exptime=float(_num(header, "EXPTIME", "EXPOSURE", "EXPOSURETIME", default=0.0) or 0.0),
         gain=_num(header, "GAIN", "EGAIN"),
@@ -130,7 +141,7 @@ def describe(header: fits.Header, shape: tuple[int, ...] | None = None) -> SubHe
         ccd_temp=_num(header, "CCD-TEMP", "CCD_TEMP", "SENSOR-TEMP"),
         set_temp=_num(header, "SET-TEMP", "SET_TEMP"),
         bayerpat=bayer,
-        instrument=_text(header, "INSTRUME", "CAMERA"),
+        instrument=_text(header, "INSTRUME", "CAMERA") or _seestar_instrument(header),
         telescope=_text(header, "TELESCOP"),
         filter_name=_text(header, "FILTER"),
         object_name=_text(header, "OBJECT"),
@@ -146,6 +157,9 @@ def describe(header: fits.Header, shape: tuple[int, ...] | None = None) -> SubHe
         roworder=_text(header, "ROWORDER"),
         wcs=_wcs(header),
     )
+    from .seestar import fill_header
+
+    return fill_header(info, header)
 
 
 def _wcs(header: fits.Header) -> dict | None:
@@ -185,8 +199,14 @@ def read_header(path: str | Path) -> SubHeader:
                 shape = tuple(int(h[f"NAXIS{i}"]) for i in range(naxis, 0, -1))
                 if naxis == 3 and shape[0] in (3, 4):
                     shape = shape[1:]
-                return describe(h, shape[-2:])
-        return describe(hdul[0].header)
+                info = describe(h, shape[-2:])
+                from .seestar import fill_header
+
+                return fill_header(info, h, path)
+        info = describe(hdul[0].header)
+        from .seestar import fill_header
+
+        return fill_header(info, hdul[0].header, path)
 
 
 def load_fits(path: str | Path) -> tuple[np.ndarray, fits.Header, SubHeader]:
@@ -216,6 +236,9 @@ def load_fits(path: str | Path) -> tuple[np.ndarray, fits.Header, SubHeader]:
         elif image.shape[0] == 1:
             image = image[0]
     info = describe(header, image.shape[:2] if image.ndim == 3 else image.shape)
+    from .seestar import fill_header
+
+    fill_header(info, header, path)
     if info.height == 0 and image.ndim >= 2:
         info.height, info.width = image.shape[:2]
     if image.ndim == 3:

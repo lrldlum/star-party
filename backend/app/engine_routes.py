@@ -6,6 +6,7 @@ host (creator) can re-integrate and change the shared stretch.
     POST   /api/stacks                         create (caller becomes host)
     GET    /api/stacks?party_id=N              stacks for a Star Party (the phone uses it to find where ASIAIR subs go)
     GET    /api/stacks/{id}                    status, members, contributions, outputs
+    GET    /api/stacks/{id}/first-sub-preview  stretched preview of the first accepted light
     POST   /api/stacks/{id}/join
     POST   /api/stacks/{id}/leave              {"remove_subs": false}  (default keeps subs)
     POST   /api/stacks/{id}/subs               multipart: file, rig
@@ -45,6 +46,7 @@ host (creator) can re-integrate and change the shared stretch.
     GET    /api/parties/{party_id}/masters/download-all?format=...
     POST   /api/stacks/{id}/solves             {"ra","dec","pa_deg","scale_arcsec_px","width_px","height_px"} my plate solve
     GET    /api/stacks/{id}/sky                every member's FOV frame (solved / estimated / pending) + overlap
+    GET    /api/stacks/{id}/annotations        catalog labels projected onto the live stack (offline)
     GET    /api/parties/{party_id}/sky
 Downloads and the Sky view: any member of the stack or of its Star Party; anyone else gets 403.
 """
@@ -391,6 +393,9 @@ def get_stack(stack_id: str, who: dict = Depends(current_member)):
     ended, closed_at = _party_end(s.m.get("party_id"))
     if ended:
         out["raw"] = s.raw_summary(closed_at, True)
+    rendered = int(((s.m.get("last_render") or {}).get("version")) or 0)
+    from .engine.progressive import progressive_payload
+    out.update(progressive_payload(stack_id, s.root, live_preview_token(stack_id), rendered))
     out["me"] = str(who["id"])  # the caller's member id: the phone shows only their own calibration notes
     latest_light = next((sub for sub in reversed(s.m["subs"].values())
                          if sub["member"] == out["me"] and sub["status"] == "accepted"), None)
@@ -456,7 +461,13 @@ def _reject_not_fits(head: bytes, filename: str | None) -> None:
 def _reject_not_light(head: bytes, filename: str | None) -> None:
     """Lights may be FITS, XISF, or 16-bit TIFF. Calibration uploads stay FITS-only."""
     from .engine.frameio import LIGHT_FORMAT_HELP, frame_kind
+    from .engine.seestar import is_stacked_name
 
+    if filename and is_stacked_name(filename):
+        raise HTTPException(
+            422,
+            f"{filename} is a Seestar on-device stack (Stacked_*.fit), not a light frame. Upload the individual Light_*.fit subs.",
+        )
     if frame_kind(head) is None:
         raise HTTPException(
             415,
@@ -480,6 +491,12 @@ def _reject_truncated(path: Path, filename: str | None):
         why = truncation_problem(head, path.stat().st_size, filename or "sub")
         if why:
             raise HTTPException(422, why)
+        stackcnt = re.search(rb"STACKCNT= *([0-9]+)", head[:2880 * 36])
+        if stackcnt and int(stackcnt.group(1)) > 1:
+            raise HTTPException(
+                422,
+                f"{filename or 'file'} is a stacked frame (STACKCNT {stackcnt.group(1).decode()}), not a light sub.",
+            )
         return
     try:
         _image, header, _info = validate_light_file(path, filename)
@@ -1551,7 +1568,13 @@ def _integrate_worker(stack_id: str) -> None:
                     else:
                         sub = s.m["subs"].get(sid)
                         if sub and sub["status"] == "accepted":
-                            s.integrate(channel=s._channel(sub))
+                            # Ordinary lights fold into the running accumulator. A full
+                            # restack is reserved for calibration rebuilds, rebases,
+                            # membership changes, and an explicit POST /integrate.
+                            if party_accumulator_enabled():
+                                s.integrate(channel=s._channel(sub))
+                            else:
+                                s.live_update(sid)
             if s is not None:
                 _notify_party(stack_id, "stack")
             with _integrate_state_lock:
@@ -2392,6 +2415,10 @@ def live_preview_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/preview.jpg?v={int(version)}&t={live_preview_token(stack_id)}"
 
 
+def live_fast_preview_url(stack_id: str, version: int) -> str:
+    return f"/api/stacks/{stack_id}/live/preview-fast.webp?v={int(version)}&t={live_preview_token(stack_id)}"
+
+
 def dark_sky_live_url(stack_id: str, version: int) -> str:
     return f"/api/stacks/{stack_id}/live/dark-sky.png?v={int(version)}&t={live_preview_token(stack_id)}"
 
@@ -2512,6 +2539,32 @@ def live_dark_sky(stack_id: str, t: str = "", v: int = 0):
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/{stack_id}/first-sub-preview")
+def first_sub_preview(stack_id: str, t: str = ""):
+    """Stretched preview of the first accepted light. Same capability token as live preview.jpg."""
+    import hmac
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    from .engine.first_sub_preview import first_sub_preview_path, persist_first_sub_preview
+
+    root = stacks_root() / stack_id
+    if not root.is_dir():
+        raise HTTPException(404, "not found")
+    path = first_sub_preview_path(root)
+    if not path.is_file():
+        try:
+            persist_first_sub_preview(_open(stack_id))
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+        path = first_sub_preview_path(root)
+    if not path.is_file():
+        raise HTTPException(404, "no first-sub preview yet")
+    return Response(content=path.read_bytes(), media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 @router.get("/{stack_id}/live/preview.jpg")
 def live_preview(stack_id: str, t: str = "", v: int = 0):
     """The running stack, stretched, as a JPEG (re-rendered by the engine after every accepted sub).
@@ -2547,6 +2600,55 @@ def live_preview(stack_id: str, t: str = "", v: int = 0):
             tmp.unlink(missing_ok=True)
             raise
     return Response(content=out.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@router.get("/{stack_id}/live/preview-fast.webp")
+def live_preview_fast(stack_id: str, t: str = "", v: int = 0):
+    """Small compressed Live preview (~800 px WebP) written ahead of preview.png after every sub."""
+    import hmac
+    from .engine.progressive import FAST_PREVIEW_NAME, ensure_fast_preview_file
+
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id
+    path = ensure_fast_preview_file(root)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "no preview yet")
+    media = "image/webp" if path.suffix.lower() == ".webp" else "image/jpeg"
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"} if v else {"Cache-Control": "no-cache"}
+    etag = f'"{path.stat().st_mtime_ns}"'
+    headers["ETag"] = etag
+    return Response(content=path.read_bytes(), media_type=media, headers=headers)
+
+
+@router.get("/{stack_id}/tiles/{z}/{x}/{y}")
+def live_tile(stack_id: str, z: int, x: int, y: int, request: Request, t: str = "", v: int = 0, r: str = ""):
+    """One full-resolution tile for the zoomed Live view. Same capability token as preview.jpg."""
+    import hmac
+    from .engine.progressive import render_tile, tile_etag, tile_revision
+
+    if not _ID.match(stack_id) or not hmac.compare_digest(t, live_preview_token(stack_id)):
+        raise HTTPException(404, "not found")
+    if z < 0 or x < 0 or y < 0:
+        raise HTTPException(404, "not found")
+    root = stacks_root() / stack_id
+    current = tile_revision(root)
+    if r and r != current:
+        raise HTTPException(404, "stale tile revision")
+    inm = request.headers.get("if-none-match")
+    expected = tile_etag(current, z, x, y)
+    cache = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": expected, "X-Tile-Revision": current}
+    if inm and inm.strip() == expected:
+        return Response(status_code=304, headers=cache)
+    try:
+        data, etag, revision = render_tile(root, z, x, y)
+    except FileNotFoundError:
+        raise HTTPException(404, "no preview yet")
+    except ValueError:
+        raise HTTPException(404, "not found")
+    cache["ETag"] = etag
+    cache["X-Tile-Revision"] = revision
+    return Response(content=data, media_type="image/jpeg", headers=cache)
 
 
 @router.get("/{stack_id}/live/display.jpg")
@@ -3447,6 +3549,17 @@ def get_sky(stack_id: str, who: dict = Depends(current_member)):
     s = _open(stack_id)
     _can_download(s, who)  # party members only
     return s.sky()
+
+
+@router.get("/{stack_id}/annotations")
+def get_annotations(stack_id: str, who: dict = Depends(current_member), limit: int = 80):
+    """Catalog objects projected onto the live stack. Works offline from the bundled catalog."""
+    from .engine.annotations import annotations_for_stack
+
+    s = _open(stack_id)
+    _require_stack_read(s, who)
+    cap = max(1, min(int(limit or 80), 200))
+    return annotations_for_stack(s, limit=cap)
 
 
 @party_router.get("/{party_id}/sky")

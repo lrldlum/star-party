@@ -1,10 +1,13 @@
 {
   "name": "mobile",
   "version": "1.0.0",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com",
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-community/netinfo": "^12.0.1",
     "expo": "~58.0.25",
+    "expo-blur": "~58.0.7",
     "expo-constants": "~58.0.16",
     "expo-dev-client": "~58.0.20",
     "expo-document-picker": "~58.0.5",

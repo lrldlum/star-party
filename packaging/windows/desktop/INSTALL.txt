@@ -46,6 +46,12 @@ as *.sp-previous. Restore them from the tray item "Restore previous host", or
 start StarParty.exe --restore-host. Files the update added are removed.
 Config and data are not part of that copy.
 
+The window app can also update itself. On startup it checks the signed
+release manifest (live server, or STARPARTY_UPDATE_URL). Settings has
+Check for Updates and Auto-download & install updates. A live stacking
+session is never restarted silently: the banner says Restart to apply.
+The downloaded installer is SHA-256 checked before it runs with /S.
+
 Open
 ----
 4. Double-click the Star Party desktop icon. There is one icon. A separate

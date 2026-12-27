@@ -6,7 +6,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { Dimensions, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Dimensions, Image, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { api, getServer, getToken } from "../src/api";
 import {
   type AutoResult, BAND_COLOR, BLEND_MODES, BLEND_TARGETS, COMBINE_MODES, COMBINE_SAVE_LABEL, type BlendSettings,
@@ -19,6 +19,7 @@ import { colors, font } from "../src/theme";
 import { DownloadSheet, type SheetTarget } from "../src/DownloadSheet";
 import { type DownloadItem, downloadButton, downloadItemFor, type RawSummary } from "../src/downloads";
 import { withV5 } from "../src/v5/withV5";
+import { themedSheet } from "../src/themedStyles";
 
 type Source = { kind: "stack"; id: string } | { kind: "target"; id: number } | null;
 type ExportKey = TabKey | "auto" | "palette";
@@ -575,7 +576,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
   kicker: { color: colors.amber, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
   title: { color: colors.ink, fontSize: 28, fontFamily: font.b, marginBottom: 8 },
@@ -637,6 +638,6 @@ const styles = StyleSheet.create({
   dlBtn: { minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
   dlLink: { marginTop: 6 },
   allBtn: { minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
-});
+}));
 
 export default withV5(MasterScreen, { art: "app" });

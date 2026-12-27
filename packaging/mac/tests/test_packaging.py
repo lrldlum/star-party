@@ -62,9 +62,15 @@ def test_info_plist_has_only_the_local_network_privacy_keys() -> None:
     assert plist["LSMinimumSystemVersion"] == "14.0"
     assert plist["NSLocalNetworkUsageDescription"] == LOCAL_NETWORK_HINT
     assert plist["NSBonjourServices"] == ["_smb._tcp"]
+    assert plist["NSHumanReadableCopyright"] == "Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
+    assert plist["CFBundleIdentifier"] == "com.polaroy.starparty.host"
     assert info_plist.unexpected_privacy_keys(plist) == []
     assert "NSCameraUsageDescription" not in plist
     assert "NSLocationUsageDescription" not in plist
+    assert plist["CFBundleIconFile"] == "starparty_app.icns"
+    spec = (MAC / "StarPartyHost.spec").read_text(encoding="utf-8")
+    assert "starparty_app.icns" in spec
+    assert "icon=None" not in spec
 
 
 def test_readme_covers_the_mac_notes() -> None:

@@ -30,8 +30,10 @@ def load_asiair(
         from host.ingest.select import current_ecosystem_id, select_adapter, select_source
 
         asiair_cfg = (config or {}).get("asiair") or {}
+        from host.ingest.select import host_adapter
+
         eco_id = current_ecosystem_id()
-        if eco_id and select_adapter(eco_id) == "folder":
+        if eco_id and host_adapter(asiair_cfg, eco_id) == "folder":
             return select_source(asiair_cfg, platform, Path(data_dir), Path(root), ecosystem_id=eco_id)
         create_source = _import_asiair()
         from host.ingest.select import apply_host_ecosystem
@@ -78,7 +80,9 @@ def ensure_ingest_source(state) -> None:
     from host.ingest.select import current_ecosystem_id, select_adapter, select_source
 
     eco_id = current_ecosystem_id(state)
-    wants_folder = bool(eco_id) and select_adapter(eco_id) == "folder"
+    from host.ingest.select import host_adapter
+
+    wants_folder = bool(eco_id) and host_adapter((getattr(state, "config", None) or {}).get("asiair") or {}, eco_id) == "folder"
     is_folder = isinstance(state.asiair, FolderWatchSource)
     if wants_folder == is_folder:
         if not wants_folder and eco_id:

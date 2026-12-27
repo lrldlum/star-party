@@ -42,10 +42,15 @@ Rejoining lets a member upload again. It does not bring withdrawn subs back.
 
 ## Live stacking
 
-Each accepted sub triggers a full rejection integration while the stack has up
-to `live.full_restack_limit` subs (default 40). Past that, a running clipped
-mean updates the master after each sub, and a full integration runs every
-`live.full_restack_every` subs (default 10) or on `POST /integrate`.
+Each accepted light folds into a running accumulator (weighted sum + weight
+sum + running sum of squares) in O(1) time and O(1) extra memory. The GPU
+copy stays resident on CUDA, MPS, or Metal when that backend is selected.
+Checkpoints are published with `atomic_replace` so a restart reloads the
+stack without re-reading prior subs. A full re-accumulate runs only when
+calibration masters change, the reference frame is rebased, membership
+requires it, or the host calls `POST /integrate`. Per-sub timings
+(`ingest_ms`, `align_ms`, `accumulate_ms`, `preview_ms`, `total_ms`, sub
+count) are stored on the manifest as `last_sub_timing` and logged.
 `live.bin_factor=2` quarters the pixels for faster phone-side previews.
 
 ## Applied stretch

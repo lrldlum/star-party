@@ -4,6 +4,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import { colors, font } from "./theme";
 import { subDetailRows, type SubDetail } from "./SubDetails.rows";
+import { themedSheet } from "./themedStyles";
 export { subDetailRows, type SubDetail };
 
 export function SubDetails({ sub }: { sub: SubDetail }) {
@@ -21,7 +22,7 @@ export function SubDetails({ sub }: { sub: SubDetail }) {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   wrap: { marginTop: 14 },
   kicker: { color: colors.ink3, fontFamily: font.b, fontSize: 11.5, letterSpacing: 1.15, marginBottom: 4 },
   row: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
@@ -29,4 +30,4 @@ const st = StyleSheet.create({
   label: { color: colors.ink2, fontFamily: font.r, fontSize: 14 },
   value: { color: colors.ink, fontFamily: font.m, fontSize: 14, flexShrink: 1, marginLeft: 12, textAlign: "right" },
   quiet: { color: colors.ink3, fontSize: 12.5 },
-});
+}));

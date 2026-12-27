@@ -21,32 +21,75 @@ import { withV5 } from "../src/v5/withV5";
 const W = Dimensions.get("window").width - 32;
 const H = Math.round(W * 0.92);
 
-function SkyScreen() {
-  const { party } = useLocalSearchParams<{ party: string }>();
-  if (isDesktopHostShell()) return <StarboardSky partyId={party ? String(party) : ""} />;
-  return <PhoneSky party={party} />;
+function usablePartyId(value: unknown): string {
+  const text = String(value ?? "").trim();
+  return /^\d+$/.test(text) ? text : "";
 }
 
-function PhoneSky({ party }: { party?: string }) {
+async function resolveSkyPartyId(explicit?: string): Promise<string> {
+  const fromUrl = usablePartyId(explicit);
+  if (fromUrl) return fromUrl;
+  try {
+    const cur = await api("/api/parties/current");
+    const id = usablePartyId(cur?.party?.id ?? cur?.id);
+    if (id) return id;
+  } catch { /* fall through */ }
+  try {
+    const listed = await api("/api/parties");
+    const parties = Array.isArray(listed?.parties) ? listed.parties : [];
+    const live = parties.find((row: { id?: number; status?: string }) => row?.status === "live") || parties[0];
+    return usablePartyId(live?.id);
+  } catch {
+    return "";
+  }
+}
+
+function SkyScreen() {
+  const { party } = useLocalSearchParams<{ party?: string }>();
+  const [partyId, setPartyId] = useState(() => usablePartyId(party));
+  const [resolving, setResolving] = useState(!usablePartyId(party));
+  useEffect(() => {
+    let stop = false;
+    setResolving(true);
+    void resolveSkyPartyId(party).then((id) => {
+      if (!stop) {
+        setPartyId(id);
+        setResolving(false);
+      }
+    });
+    return () => { stop = true; };
+  }, [party]);
+  if (isDesktopHostShell()) return <StarboardSky partyId={partyId} />;
+  if (resolving) return <PhoneSky party="" pending />;
+  return <PhoneSky party={partyId} />;
+}
+
+function PhoneSky({ party, pending = false }: { party?: string; pending?: boolean }) {
   const [data, setData] = useState<SkyData | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState<OverlayMode>({ fov: true, frames: true });
   const [surveyUri, setSurveyUri] = useState<string | null>(null);
+  const partyId = usablePartyId(party);
 
   const load = useCallback(async () => {
+    if (!partyId) {
+      setError(pending ? "" : "Open a live Star Party to see the sky view.");
+      return;
+    }
     try {
-      setData(await api(`/api/parties/${encodeURIComponent(String(party))}/sky`));
+      setData(await api(`/api/parties/${encodeURIComponent(partyId)}/sky`));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the sky view.");
     }
-  }, [party]);
+  }, [partyId, pending]);
   useEffect(() => {
     load();
+    if (!partyId) return undefined;
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, partyId]);
 
   const view = useMemo(() => (data ? fitView(data, W, H) : null), [data]);
   const fovFrames = data ? fovFootprints(data) : [];
@@ -109,7 +152,7 @@ function PhoneSky({ party }: { party?: string }) {
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
       <Text style={s.title}>Sky view{data ? ` · ${data.target}` : ""}</Text>
-      <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : "Loading…"}</Text>
+      <Text style={s.muted}>{data ? `${solvedText(data)} · ${coverageText(data)}` : (pending || partyId ? "Loading…" : "No live Star Party is open.")}</Text>
       <View style={s.toggles}>
         <Pressable onPress={() => setMode((m) => ({ ...m, fov: !m.fov }))} style={[s.toggle, mode.fov && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: mode.fov }} aria-pressed={mode.fov} testID="sky-toggle-fov">
           <Text style={[s.toggleText, mode.fov && s.toggleTextOn]}>FOV</Text>
@@ -180,15 +223,15 @@ function PhoneSky({ party }: { party?: string }) {
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "transparent", padding: 16 },
-  title: { color: colors.ink, fontSize: 26, fontFamily: font.b },
+  screen: { flex: 1, backgroundColor: "transparent", padding: 20 },
+  title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700" },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 4 },
   toggles: { flexDirection: "row", gap: 8, marginTop: 12 },
-  toggle: { minHeight: 36, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.line, justifyContent: "center" },
-  toggleOn: { borderColor: colors.acc, backgroundColor: "rgba(98,214,190,0.12)" },
+  toggle: { height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.06)", justifyContent: "center" },
+  toggleOn: { backgroundColor: "rgba(98,214,190,0.18)" },
   toggleText: { color: colors.muted, fontFamily: font.b, fontSize: 13 },
   toggleTextOn: { color: colors.ink },
-  map: { width: W, height: H, backgroundColor: "#03060b", borderRadius: 14, overflow: "hidden", marginTop: 12, borderColor: colors.line, borderWidth: 1 },
+  map: { width: W, height: H, backgroundColor: "#03060a", borderRadius: 12, overflow: "hidden", marginTop: 12 },
   survey: { position: "absolute", left: 0, top: 0, width: W, height: H },
   tag: { position: "absolute", fontSize: 12, fontFamily: font.b, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 4, borderRadius: 4, overflow: "hidden" },
   starName: { fontFamily: font.r, position: "absolute", left: 8, top: -4, width: 60, color: "#8aa0b8", fontSize: 10 },
@@ -196,12 +239,12 @@ const s = StyleSheet.create({
   crossV: { position: "absolute", width: 1, height: 16, backgroundColor: "rgba(255,255,255,.35)" },
   compass: { fontFamily: font.r, position: "absolute", color: colors.muted, fontSize: 11 },
   overlapTag: { position: "absolute", left: 8, bottom: 8, color: "#f4f7fb", fontFamily: font.b, fontSize: 11, backgroundColor: "rgba(3,6,11,.7)", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: "hidden" },
-  card: { backgroundColor: colors.glass2, borderWidth: 2, borderRadius: 16, padding: 14, marginTop: 12 },
+  card: { backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 14, marginTop: 12 },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 16 },
   body: { fontFamily: font.r, color: colors.ink, marginTop: 4 },
   small: { fontFamily: font.r, color: colors.muted, fontSize: 12, marginTop: 2 },
   h: { color: colors.ink, fontSize: 18, fontFamily: font.b, marginTop: 18 },
-  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 10, marginTop: 8 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hair },
   swatch: { width: 14, height: 14, borderRadius: 3 },
   credit: { fontFamily: font.r, color: colors.muted, fontSize: 11, marginTop: 18 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },

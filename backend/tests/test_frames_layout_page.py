@@ -452,10 +452,12 @@ def test_the_real_live_room_keeps_the_picture_dominant(browser, tmp_path):
         host.locator("[data-testid=live-chat-toggle]").click()
         host.wait_for_selector("[data-testid=stack-look-sliders]", state="detached")
         assert host.locator("[data-testid=live-badge]").count() == 1
+        # RC v5 portals the More panel and mounts its actions only while it is open.
+        host.locator("[data-testid=live-more]").click()
+        host.wait_for_selector("[data-testid=live-pause]")
         assert host.locator("[data-testid=live-pause]").count() == 1
         assert host.locator("[data-testid=live-invite]").count() == 1
         assert host.locator("[data-testid=live-status]").count() == 1
-        host.locator("[data-testid=live-more]").click()
         host.locator("[data-testid=close-party]").click()
         host.locator("[data-testid=close-confirm-yes]").click()
         host.wait_for_selector("[data-testid=live-badge]", state="detached", timeout=2000)

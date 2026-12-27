@@ -101,7 +101,7 @@ function paint(canvas: HTMLCanvasElement, world: World) {
     ctx.globalAlpha = 1;
   }
   const ink = night ? "#ff5a5a" : "#d5e4f2";
-  const accent = night ? "#ff2a2a" : "#21dce8";
+  const accent = night ? "#ff2a2a" : "#F2A65E";
   ctx.lineWidth = 1;
   if (world.milky && world.figures) {
     ctx.strokeStyle = night ? "rgba(255,40,40,.35)" : "rgba(186, 206, 230, .28)";
@@ -326,7 +326,20 @@ function strokeRing(ctx: CanvasRenderingContext2D, ring: [number, number][], wor
   ctx.stroke();
 }
 
-export function StarboardSky({ partyId }: { partyId?: string }) {
+export function StarboardSky({ partyId: partyIdProp }: { partyId?: string }) {
+  const [partyId, setPartyId] = useState(partyIdProp && /^\d+$/.test(partyIdProp) ? partyIdProp : "");
+  useEffect(() => {
+    if (partyIdProp && /^\d+$/.test(partyIdProp)) {
+      setPartyId(partyIdProp);
+      return;
+    }
+    let stop = false;
+    api("/api/parties/current").then((cur) => {
+      const id = String(cur?.party?.id ?? cur?.id ?? "");
+      if (!stop && /^\d+$/.test(id)) setPartyId(id);
+    }).catch(() => {});
+    return () => { stop = true; };
+  }, [partyIdProp]);
   const router = useRouter();
   const canvas = useRef<HTMLCanvasElement>(null);
   const world = useRef<World>({ ...EMPTY, hidden: new Set() });

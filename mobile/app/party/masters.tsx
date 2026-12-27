@@ -294,7 +294,7 @@ export default function PartyMasters() {
 
 const st = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  hero: { borderRadius: 18, overflow: "hidden", backgroundColor: "#080C16", borderWidth: 1, borderColor: colors.hair },
+  hero: { borderRadius: 12, overflow: "hidden", backgroundColor: "#03060a" },
   heroTag: { position: "absolute", left: 10, bottom: 10, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.hud, borderRadius: 13, paddingHorizontal: 9, paddingVertical: 4, maxWidth: "80%" },
   heroTagText: { color: colors.ink, fontFamily: font.b, fontSize: 11.5 },
   expand: { position: "absolute", right: 10, bottom: 10, width: 28, height: 28, borderRadius: 14, backgroundColor: colors.hud, alignItems: "center", justifyContent: "center" },

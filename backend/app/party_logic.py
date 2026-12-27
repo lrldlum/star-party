@@ -1224,11 +1224,16 @@ def _target_card(db: Session, party: Party, target: Target | None, viewer: User 
 def party_stack_summary(target: Target | None, party_id: int) -> dict | None:
     """Use the shared target stack, unless it is still empty while phones are filling the party's engine stack."""
     shared = _stack_payload(target)
+    engine = _engine_stack_payload(party_id)
     if shared and shared.get("accepted_count"):
+        # Keep the shared-stack card, and attach the engine's latest accepted sub
+        # so live-arrival toasts still have contributor / exposure metadata.
+        if engine and engine.get("latest_accepted") and not shared.get("latest_accepted"):
+            shared = {**shared, "latest_accepted": engine["latest_accepted"]}
         return shared
     # Phones upload ASIAIR subs to the party's engine stack: show it (even while it is still empty,
     # so the app can say how many subs have arrived) whenever the shared target stack has nothing.
-    return _engine_stack_payload(party_id) or shared
+    return engine or shared
 
 
 def _engine_stack_payload(party_id: int) -> dict | None:
@@ -1238,6 +1243,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
         from .engine.session import StackSession
         from .engine_routes import (_ID, live_autocal_before_url, live_before_url, live_full_url, live_preview_token,
                                     live_preview_url, stacks_root)
+        from .engine.progressive import progressive_payload
 
         root = stacks_root()
         if not root.exists():
@@ -1261,6 +1267,10 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                 exposure = float(sum(((s.get("header") or {}).get("exptime") or 0) for s in accepted_rows))
                 rendered = int(((manifest.get("last_render") or {}).get("version")) or 0)
                 preview = live_preview_url(d.name, rendered) if rendered and (d / "outputs" / "preview.png").exists() else None
+                extra = progressive_payload(d.name, d, live_preview_token(d.name), rendered) if rendered else {
+                    "progressive_preview_url": None, "tiles": None}
+                from .latest_accepted import latest_accepted_from_manifest
+
                 candidate = {
                     "name": manifest.get("name"),
                     "engine_stack_id": d.name,
@@ -1268,7 +1278,10 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "received_count": len(subs),
                     "total_exposure": exposure,
                     "preview_url": preview,
+                    "progressive_preview_url": extra.get("progressive_preview_url") if preview else None,
+                    "tiles": extra.get("tiles") if preview else None,
                     "status": "stacking" if accepted_rows else "waiting",
+                    "latest_accepted": latest_accepted_from_manifest(manifest, revision=rendered),
                 }
                 if best is None or candidate["accepted_count"] > best["accepted_count"]:
                     best = candidate
@@ -1316,6 +1329,9 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     display_look = None
                     display_url = None
                 preview_url = display_url or (live_preview_url(st["id"], rendered) if has_preview else None)
+                progressive = progressive_payload(
+                    st["id"], d, live_preview_token(st["id"]), rendered, display_override=bool(display_url),
+                ) if has_preview else {"progressive_preview_url": None, "tiles": None}
                 best = {
                     "name": st["name"],
                     "engine_stack_id": st["id"],
@@ -1346,6 +1362,8 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "stack_version": version,
                     "status": "stacking" if accepted else ("processing" if received else "waiting"),
                     "preview_url": preview_url,
+                    "progressive_preview_url": progressive.get("progressive_preview_url"),
+                    "tiles": progressive.get("tiles"),
                     "display_preview_url": display_url,
                     "display_look": display_look,
                     "display_chip": chip_text(display_look) if display_look else None,
@@ -1356,6 +1374,7 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                     "preview_updated_at": updated_at,
                     "full_subs": full_subs,
                     "preview_subs": preview_subs,
+                    "latest_accepted": _latest_accepted_for_dir(d, rendered),
                     "before_url": live_before_url(st["id"], before["version"]) if before else None,
                     "before_version": before["version"] if before else None,
                     "before_member": before["member"] if before else None,
@@ -1370,7 +1389,35 @@ def _engine_stack_payload(party_id: int) -> dict | None:
                         live_autocal_before_url(st["id"], ((st.get("calibration_state") or {}).get("before_after") or {}).get("version") or 0)
                         if ((st.get("calibration_state") or {}).get("before_after") or {}).get("available") else None),
                 }
+                try:
+                    from .engine.first_sub_preview import stack_compare_fields
+                    from .engine.session import StackSession as _CompareSession
+
+                    best.update(stack_compare_fields(
+                        _CompareSession(d),
+                        preview_token=live_preview_token(st["id"]),
+                        rendered=rendered,
+                        has_preview=has_preview,
+                    ))
+                    # Keep the live stack URL on the raw preview even when a display look is showing.
+                    if has_preview:
+                        best["raw_preview_url"] = live_preview_url(st["id"], rendered)
+                except Exception:
+                    best.setdefault("first_sub_preview_available", False)
+                    best.setdefault("first_sub_preview_url", None)
+                    best.setdefault("compare_mode", None)
         return best
+    except Exception:
+        return None
+
+
+def _latest_accepted_for_dir(stack_dir, revision: int | None) -> dict | None:
+    """Newest accepted sub on this engine stack, or None if the manifest cannot be read."""
+    try:
+        from .latest_accepted import latest_accepted_from_manifest
+
+        manifest = read_json_retry(stack_dir / "manifest.json")
+        return latest_accepted_from_manifest(manifest, revision=revision)
     except Exception:
         return None
 

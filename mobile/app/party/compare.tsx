@@ -2,7 +2,7 @@
 // table: Subs · minutes, Calibration, Star size (FWHM), Corner falloff, Noise (relative to the group).
 import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { api } from "../../src/api";
 import { CompareSlider } from "../../src/CompareSlider";
 import { calibrationWord, compareRows, groupCalibrationWord, memberChannel, type GroupInfo, type MemberRow } from "../../src/partyFeatures";
@@ -10,6 +10,7 @@ import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon } from "../../src/v5/ui";
+import { themedSheet } from "../../src/themedStyles";
 
 export default function CompareMasters() {
   const p = useLocalSearchParams<{ party: string; a?: string; b?: string }>();
@@ -79,7 +80,7 @@ export default function CompareMasters() {
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   pickBtn: { flex: 1, height: 46, borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 },
   pickText: { color: colors.ink, fontFamily: font.b, fontSize: 15, flex: 1 },
@@ -92,4 +93,4 @@ const st = StyleSheet.create({
   scrim: { flex: 1, backgroundColor: colors.backdrop, justifyContent: "center", padding: 32 },
   menu: { borderRadius: 16, backgroundColor: colors.sheet, borderWidth: 1, borderColor: colors.line2, overflow: "hidden" },
   menuRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, height: 48, borderBottomWidth: 1, borderBottomColor: colors.line },
-});
+}));

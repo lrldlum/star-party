@@ -16,3 +16,9 @@ if str(ROOT) not in sys.path:
 def starparty_home(tmp_path, monkeypatch):
     monkeypatch.setenv("STARPARTY_HOME", str(tmp_path))
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _dummy_fits_skip_preupload_gate(monkeypatch):
+    """Uploader fixtures write blank dummy FITS. Gate tests turn this back on."""
+    monkeypatch.setenv("STARPARTY_PREUPLOAD_GATE", "0")

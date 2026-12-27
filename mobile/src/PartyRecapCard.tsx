@@ -1,9 +1,11 @@
 // Recap card shown after Close Party, and on demand for a closed party.
 import { useEffect, useRef, useState } from "react";
-import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, Pressable, Text, View } from "react-native";
 import { fetchRecapObjectUrl, recapFileName, recapPngPath, saveOrShareRecap } from "./recapShare";
 import { colors, font, isDesktopStarboard } from "./theme";
 import { getServer, getToken } from "./api";
+import { NightEmergenceExport } from "./NightEmergenceExport";
+import { themedSheet } from "./themedStyles";
 
 type Props = {
   partyId: number | string;
@@ -95,15 +97,16 @@ export function PartyRecapCard({ partyId, closed, targetName, night = false }: P
       </Pressable>
       {note ? <Text style={[styles.muted, { color: tone.muted }]} testID="party-recap-note">{note}</Text> : null}
       {error ? <Text style={[styles.muted, { color: tone.accent }]} testID="party-recap-error">{error}</Text> : null}
+      <NightEmergenceExport partyId={partyId} targetName={targetName} night={night} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   box: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8, marginTop: 12 },
   kicker: { fontFamily: font.b, fontSize: 13, letterSpacing: 0.6 },
   muted: { fontFamily: font.r, fontSize: 13, lineHeight: 18 },
   image: { width: "100%", aspectRatio: 1080 / 1350, borderRadius: 8, backgroundColor: "#080f1c" },
   btn: { minHeight: 44, borderRadius: 8, borderWidth: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   btnText: { fontFamily: font.b, fontSize: 14 },
-});
+}));

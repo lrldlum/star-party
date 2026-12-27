@@ -84,7 +84,8 @@ function Tonight() {
         <Pressable style={styles.party}><Text style={styles.partyText}>Star Party</Text></Pressable>
       </Link>
       <Text style={styles.kicker}>YOUR BENCH</Text>
-      <Text style={styles.title}>{me ? me.user.display_name : "Tonight"}</Text>
+      <Text style={styles.title}>Home</Text>
+      {me ? <Text style={styles.muted}>{me.user.display_name}</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {me ? (
         <View style={styles.row}>
@@ -119,23 +120,23 @@ function Stat({ label, value }: { label: string; value: string }) {
   return <View style={styles.stat}><Text style={styles.statValue}>{value}</Text><Text style={styles.muted}>{label}</Text></View>;
 }
 
-const T = { canvas: "#07111B", surface: "#102330", teal: "#22D3D8", amber: "#FFB66E", live: "#EF4444", ink: "#F2F6FC", muted: "#A8B7CA" };
+const T = { canvas: "#101216", surface: "rgba(255,255,255,0.04)", teal: "#62D6BE", amber: "#F2A65E", live: "#FF6961", ink: "#F5F5F7", muted: "#A1A1A6" };
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: T.canvas, padding: 16 },
-  kicker: { color: T.teal, letterSpacing: 1.2, fontSize: 12, fontFamily: font.b },
-  title: { color: T.ink, fontSize: 32, fontFamily: font.sb, marginBottom: 8 },
-  h2: { fontFamily: font.r, color: T.ink, fontSize: 18, marginTop: 18, marginBottom: 8 },
+  screen: { flex: 1, backgroundColor: T.canvas, padding: 20 },
+  kicker: { color: "rgba(255,255,255,0.42)", letterSpacing: 0.6, fontSize: 11, fontFamily: font.sb, fontWeight: "600", textTransform: "uppercase" },
+  title: { color: T.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", marginBottom: 8, letterSpacing: -0.4 },
+  h2: { fontFamily: font.sb, color: "rgba(255,255,255,0.42)", fontSize: 11, fontWeight: "600", letterSpacing: 0.6, textTransform: "uppercase", marginTop: 22, marginBottom: 8 },
   muted: { fontFamily: font.r, color: T.muted },
   error: { fontFamily: font.r, color: colors.rose, marginVertical: 6 },
-  row: { flexDirection: "row", gap: 10 },
-  stat: { flex: 1, backgroundColor: T.surface, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: T.teal },
-  statValue: { color: T.ink, fontSize: 22, fontFamily: font.b },
-  card: { backgroundColor: T.surface, borderRadius: 16, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: T.teal },
+  row: { flexDirection: "row", backgroundColor: T.surface, borderRadius: 12, overflow: "hidden" },
+  stat: { flex: 1, padding: 12, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: "rgba(255,255,255,0.09)" },
+  statValue: { color: T.ink, fontSize: 22, fontFamily: font.b, fontVariant: ["tabular-nums"] },
+  card: { paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(255,255,255,0.09)" },
   cardTitle: { color: T.ink, fontFamily: font.sb },
-  link: { fontFamily: font.r, color: T.teal, marginVertical: 20 },
-  party: { backgroundColor: T.amber, borderRadius: 26, paddingVertical: 16, alignItems: "center", marginBottom: 16, minHeight: 52, justifyContent: "center" },
-  partyText: { color: T.canvas, fontFamily: font.xb, fontSize: 18 },
+  link: { fontFamily: font.r, color: T.teal, marginVertical: 16 },
+  party: { backgroundColor: T.amber, borderRadius: 16, alignItems: "center", marginBottom: 16, height: 32, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: 16 },
+  partyText: { color: "#1a1208", fontFamily: font.b, fontSize: 14 },
 });
 
 export default withV5(Tonight, { art: "app" });

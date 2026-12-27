@@ -12,6 +12,7 @@ const { spawn } = require("child_process");
 const client = require("./client");
 const runtime = require("./runtime");
 const shell = require("./shell");
+const updaterHost = require("./updater-load").loadHost();
 
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 const install = runtime.installation(
@@ -22,7 +23,7 @@ app.setName(install.name);
 app.setAppUserModelId(install.id);
 if (install.env !== process.env) Object.assign(process.env, install.env);
 
-const ICON = path.join(__dirname, process.platform === "win32" ? "starparty.ico" : "starparty.png");
+const ICON = path.join(__dirname, process.platform === "win32" ? "starparty_app.ico" : "starparty_app_icon.png");
 
 let win = null;
 let tray = null;
@@ -31,6 +32,8 @@ let supervisor = null;
 let startedByUs = false;
 let attached = false;
 let secret = "";
+let desktopOrigin = "";
+let updater = null;
 const connectState = { connected: false };
 
 function hostHome() {
@@ -259,7 +262,7 @@ async function sessionIsValid(origin) {
 
 async function signInAndConnect(port, desktopPort) {
   const origin = "http://127.0.0.1:" + port;
-  const desktopOrigin = "http://127.0.0.1:" + desktopPort;
+  desktopOrigin = "http://127.0.0.1:" + desktopPort;
   attachDesktopHeader(port, desktopPort, secret);
   if (shell.shouldConnect(connectState, true)) {
     const spec = shell.asiairConnectRequest(desktopOrigin, secret);
@@ -342,6 +345,7 @@ function createWindow() {
   });
   win.on("closed", () => { win = null; });
   win.loadFile(path.join(__dirname, "starting.html"));
+  if (updater) updater.attachWindow(win);
 }
 
 async function boot() {
@@ -428,6 +432,10 @@ function openTray(runtimeDir) {
   tray.setToolTip(runtime.trayTooltip(!!startedByUs));
   tray.setContextMenu(Menu.buildFromTemplate([
     {
+      label: "Check for Updates",
+      click() { if (updater) updater.check(true); },
+    },
+    {
       label: "Restore previous host",
       click() {
         const result = runtimeDir ? runtime.restoreHost(runtimeDir) : { ok: false };
@@ -472,6 +480,28 @@ if (!app.requestSingleInstanceLock()) {
     }
     boot().then(() => {
       try { openTray(lookupRuntime().dir); } catch { /* the window still works without a tray */ }
+      try {
+        updater = updaterHost.startUpdater({
+          app,
+          ipcMain,
+          BrowserWindow,
+          dialog,
+          userDataDir: app.getPath("userData"),
+          httpGet,
+          getOrigin: () => desktopOrigin,
+          getHeaders: () => ({
+            "X-StarParty-Desktop": "1",
+            "X-StarParty-Desktop-Secret": secret,
+          }),
+          fallbackVersion: "1.0.3.4",
+          onQuitForUpdate() {
+            quitting = true;
+            if (startedByUs && supervisor) supervisor.stop();
+            app.quit();
+          },
+        });
+        if (win) updater.attachWindow(win);
+      } catch { /* the window still works without the updater */ }
     });
   });
   app.on("before-quit", () => {

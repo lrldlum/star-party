@@ -17,6 +17,7 @@ from .spectator import (
     preview_file,
     public_payload,
     revoke_link,
+    rotate_link,
 )
 
 router = APIRouter()
@@ -80,6 +81,19 @@ def delete_spectator_link(party_id: int, request: Request):
         db.close()
 
 
+@router.post("/api/parties/{party_id}/spectator-link/rotate")
+def rotate_spectator_link(party_id: int, request: Request):
+    db = session()
+    try:
+        party = _require_host(db, request, party_id)
+        rotate_link(party)
+        db.commit()
+        db.refresh(party)
+        return host_status(party, _base_url(request))
+    finally:
+        db.close()
+
+
 @router.get("/api/spectate/{token}")
 def spectate_status(token: str):
     db = session()
@@ -92,6 +106,28 @@ def spectate_status(token: str):
 
 @router.api_route("/api/spectate/{token}", methods=["POST", "PUT", "PATCH", "DELETE"])
 def spectate_write_blocked(token: str):
+    db = session()
+    try:
+        _party_from_token(db, token)
+    finally:
+        db.close()
+    raise HTTPException(status_code=405, detail=_READ_ONLY)
+
+
+@router.get("/api/spectate/{token}/pins")
+def spectate_pins(token: str):
+    from .party_pins import public_pins
+
+    db = session()
+    try:
+        party = _party_from_token(db, token)
+        return {"pins": public_pins(db, party), "read_only": True}
+    finally:
+        db.close()
+
+
+@router.api_route("/api/spectate/{token}/pins", methods=["POST", "PUT", "PATCH", "DELETE"])
+def spectate_pins_write_blocked(token: str):
     db = session()
     try:
         _party_from_token(db, token)

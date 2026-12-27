@@ -12,9 +12,12 @@ import { colors, font, type } from "../src/theme";
 import { bg } from "../src/v5/art";
 import { ErrorRow, Field, GlassCard, PrimaryButton, useScreenPadding } from "../src/v5/ui";
 import { safeNext } from "./login";
+import { themedSheet } from "../src/themedStyles";
+import { useAppearance } from "../src/Appearance";
+import { useNightMode } from "../src/NightMode";
 
 const GROUPS: { title: string; ids: string[] }[] = [
-  { title: "Network pull (SMB)", ids: ["asiair", "stellavita", "stellarmate"] },
+  { title: "Network pull (SMB)", ids: ["asiair", "seestar", "stellavita", "stellarmate"] },
   { title: "Capture folder watch", ids: ["nina", "apt", "eagle", "kstars", "indigo", "sharpcap"] },
 ];
 
@@ -22,6 +25,9 @@ export default function Onboarding() {
   const router = useRouter();
   const { next } = useLocalSearchParams<{ next?: string }>();
   const pad = useScreenPadding();
+  const { resolved } = useAppearance();
+  const { night } = useNightMode();
+  const light = !night && resolved === "light";
   const [ecosystems, setEcosystems] = useState<Ecosystem[]>(ECOSYSTEMS);
   const [picked, setPicked] = useState<string>("");
   const [spec, setSpec] = useState<RigSpec>(blankRig());
@@ -88,8 +94,8 @@ export default function Onboarding() {
   const num = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(",", ".")));
 
   return (
-    <View style={styles.screen} testID="onboarding">
-      <ExpoImage source={bg.signin} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />
+    <View style={[styles.screen, light && { backgroundColor: "#FFFFFF" }]} testID="onboarding">
+      {light ? null : <ExpoImage source={bg.signin} contentFit="cover" style={StyleSheet.absoluteFill} pointerEvents="none" />}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={[pad, { paddingTop: 20, paddingBottom: 40 }]} keyboardShouldPersistTaps="handled">
         <Text style={[type.h1, { color: colors.ink }]}>Set up your rig</Text>
         <Text style={styles.lede}>Star Party needs your imaging ecosystem and rig specs before the first night.</Text>
@@ -117,10 +123,44 @@ export default function Onboarding() {
         ))}
         {chosen ? <Text style={styles.prompt} testID="ecosystem-prompt">{chosen.setup_prompt}</Text> : null}
         {chosen ? <Text style={styles.muted} testID="ecosystem-connect-label">{labels.connect_short}</Text> : null}
+        {chosen?.setup_steps?.length ? (
+          <GlassCard style={styles.card} testID="ecosystem-setup-steps">
+            <Text style={styles.group}>How to connect and import</Text>
+            {chosen.setup_steps.map((step) => (
+              <Text key={step} style={styles.muted}>{step}</Text>
+            ))}
+          </GlassCard>
+        ) : null}
 
         {!hasRig ? (
           <GlassCard style={styles.card}>
             <Text style={styles.group}>Rig specs</Text>
+            {chosen?.rig_profiles?.length ? (
+              <View style={{ gap: 8 }}>
+                <Text style={styles.muted}>Fill the sealed Seestar optics, or type another rig.</Text>
+                {chosen.rig_profiles.map((profile) => (
+                  <Pressable
+                    key={profile.id}
+                    onPress={() => setSpec({
+                      name: spec.name || profile.name,
+                      camera: { ...profile.camera },
+                      telescope: { ...profile.telescope },
+                      mount: { ...profile.mount },
+                      reducer: { ...profile.reducer },
+                      binning: profile.binning,
+                    })}
+                    style={styles.choice}
+                    accessibilityRole="button"
+                    testID={`rig-profile-${profile.id}`}
+                  >
+                    <Text style={styles.choiceTitle}>{profile.model}</Text>
+                    <Text style={styles.choiceMeta}>
+                      {profile.telescope.aperture_mm} mm · {profile.telescope.focal_mm} mm · {profile.camera.pixel_um} µm
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
             <Field label="Rig name" value={spec.name} onChangeText={(name) => setSpec({ ...spec, name })} placeholder="Backyard rig" testID="onboarding-rig-name" />
             <Field label="Camera" value={spec.camera.model} onChangeText={(model) => setSpec({ ...spec, camera: { ...spec.camera, model } })} placeholder="ZWO ASI2600MC Pro" testID="onboarding-camera" />
             <Field label="Pixel size (µm)" value={spec.camera.pixel_um ? String(spec.camera.pixel_um) : ""} onChangeText={(v) => setSpec({ ...spec, camera: { ...spec.camera, pixel_um: num(v) } })} placeholder="3.76" testID="onboarding-pixel" />
@@ -149,7 +189,7 @@ export default function Onboarding() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.bg },
   lede: { color: colors.ink2, fontSize: 15, fontFamily: font.r, marginTop: 6, marginBottom: 8 },
   card: { marginTop: 14, padding: 16, gap: 8, maxWidth: 560, width: "100%", alignSelf: "center" },
@@ -161,4 +201,4 @@ const styles = StyleSheet.create({
   choiceMeta: { color: colors.muted, fontFamily: font.r, fontSize: 13 },
   prompt: { color: colors.ink2, fontFamily: font.r, fontSize: 14, marginTop: 12, maxWidth: 560, alignSelf: "center" },
   muted: { color: colors.muted, fontFamily: font.r, fontSize: 13, marginTop: 8, maxWidth: 560, alignSelf: "center" },
-});
+}));

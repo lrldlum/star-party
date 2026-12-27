@@ -33,7 +33,8 @@ def test_info_plist_is_a_gui_app_with_privacy_keys() -> None:
     assert plist["NSBonjourServices"] == ["_smb._tcp"]
     assert "ASIAIR" in str(plist["NSLocalNetworkUsageDescription"])
     assert "USB" in str(plist["NSRemovableVolumesUsageDescription"])
-    assert plist["CFBundleIconFile"] == "starparty.icns"
+    assert plist["CFBundleIconFile"] == "starparty_app.icns"
+    assert plist["NSHumanReadableCopyright"] == "Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
 
 
 def test_build_script_covers_both_architectures() -> None:
@@ -42,6 +43,8 @@ def test_build_script_covers_both_architectures() -> None:
     assert "StarParty-mac-$ARCH.dmg" in text
     assert "hdiutil create" in text
     assert "electron-packager" in text
+    assert "packaging/desktop-update" in text
+    assert "updater" in text
     assert "PYTHONDONTWRITEBYTECODE" in text or "compileall" in text
     assert "compileall" in text
     assert "compileall -q" in text
@@ -51,6 +54,9 @@ def test_build_script_covers_both_architectures() -> None:
     assert "python.tgz" in text
     assert '${RUN[@]+"${RUN[@]}"}' in text
     assert "--exclude tests" in text
+    assert "starparty_app.icns" in text
+    assert "starparty_installer.icns" in text
+    assert ".VolumeIcon.icns" in text
     mode = (HERE / "build_app.sh").stat().st_mode
     assert mode & stat.S_IXUSR
 

@@ -17,6 +17,7 @@ import {
   welcomeCtas,
 } from "./welcome";
 import { applyNightClass, readCanvasColorPref, readNightPref, webStore, writeNightPref } from "./nightTheme";
+import { AppearanceHeaderToggle } from "./Appearance";
 import { WELCOME_WORKS_WITH } from "./welcomeCopy";
 import { NotificationPrefs } from "./NotificationPrefs";
 
@@ -89,6 +90,7 @@ export function StarboardNav() {
             </Link>
           ))}
         </nav>
+        <AppearanceHeaderToggle />
         <NightHeaderToggle />
         <Link href="/profile" asChild>
           <a className="sb-avatar" aria-label="Profile"><Symbol name="profile" /></a>
@@ -100,15 +102,23 @@ export function StarboardNav() {
     <>
       {surface && <span className="sb-active-surface" hidden />}
       {!standalone && (
-        <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
-          <Brand />
-          {nav.map((item) => (
-            <Link key={item.path} href={item.path} asChild>
-              <a aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
-            </Link>
-          ))}
-          <NightHeaderToggle />
-        </nav>
+        <>
+          <header className="sb-toolbar" data-testid="desktop-toolbar">
+            <strong>{nav.find((item) => item.path === current)?.label || "Star Party"}</strong>
+            <AppearanceHeaderToggle />
+            <NightHeaderToggle />
+          </header>
+          <nav className="sb-nav" data-testid="desktop-sidebar" aria-label="Star Party">
+            <Brand />
+            {nav.map((item) => (
+              <Link key={item.path} href={item.path} asChild>
+                <a data-nav={item.path} aria-current={current === item.path ? "page" : undefined}><Symbol name={item.icon} /><span>{item.label}</span></a>
+              </Link>
+            ))}
+            <AppearanceHeaderToggle />
+            <NightHeaderToggle />
+          </nav>
+        </>
       )}
     </>
   );
@@ -133,8 +143,8 @@ function NightHeaderToggle() {
     applyNightClass(document.documentElement, next, readCanvasColorPref(webStore()));
   }
   return (
-    <button className="sb-button sb-night-toggle" type="button" data-testid="night-mode-toggle" aria-pressed={night} onClick={toggle}>
-      {night ? "Red-light on" : "Red-light"}
+    <button className="sb-night-toggle" type="button" data-testid="night-mode-toggle" aria-pressed={night} aria-label={night ? "Red-light on" : "Red-light"} title={night ? "Red-light on" : "Red-light"} onClick={toggle}>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3a8 8 0 1 0 6 13 7 7 0 0 1-6-13z" /></svg>
     </button>
   );
 }
@@ -327,6 +337,7 @@ export function StarboardHome({ onSignedOut }: { onSignedOut?: () => void } = {}
 
   return (
     <main className="sb-page sb-home" data-testid="starboard-home">
+      <div className="sb-home-hero" aria-hidden="true" />
       <header className="sb-home-header">
         <div>
           <h1>{data?.name ? `Welcome back, ${data.name}` : "Welcome to Star Party"}</h1>

@@ -69,6 +69,10 @@ stacktogether-bridge watch-folder --dir ~/Lights
 
 The bridge waits until a file stops growing, uploads with resume, and skips a file it has already sent. It never writes to or deletes anything on the ASIAIR.
 
+## 4b. Connect a Seestar S50 or S30
+
+Turn on **Save Each Frame** in the Seestar app before the session. Then either put the telescope in Station mode and use **Connect Seestar**, plug it in over USB-C and copy or watch `MyWorks`, or watch a folder you already copied. Star Party reads `Light_*.fit` subs from `<target>_sub` and skips `Stacked_*.fit`. Details: [SEESTAR_SETUP.md](SEESTAR_SETUP.md).
+
 ## 5. During the night
 
 Each new light is plate-solved. People on different telescopes land in the same field when the pictures overlap on the sky, even if the filenames and the rotation do not match. A trailed or star-poor frame is held out and shown with the reason. The field page updates its stretched preview as the master is rebuilt.

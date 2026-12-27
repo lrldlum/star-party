@@ -1,7 +1,7 @@
 // Tools sheet "In this room" (07) and Library member rows: avatar · name · HOST / YOU · camera · scope · the flats
 // badge (only a missing flat warns, CDS). First 5, then "Show all N". Tap -> the member rig sheet (02).
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import { gearLine, type AvatarMember } from "./avatar";
 import { BortleChip } from "./BortleChip";
@@ -11,6 +11,7 @@ import { RigAvatar } from "./RigAvatar";
 import { RigSheet, type RigSheetData } from "./RigSheet";
 import { canDemote, canPromote, demoteBody, promoteBody, roleBadge } from "./cohost";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export function RoomList({ members, partyId, meId, limit = 5, testID = "room-list", isHost = false, onRoleChanged }: {
   members: AvatarMember[]; partyId: number | string; meId?: number | null; limit?: number; testID?: string;
@@ -80,7 +81,7 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   label: { color: "#C5D0DE", fontFamily: font.b, fontSize: 12, letterSpacing: 1.15, marginBottom: 6 },
   box: { borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, overflow: "hidden" },
   row: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 56, borderBottomWidth: 1, borderBottomColor: colors.line },
@@ -89,7 +90,7 @@ const st = StyleSheet.create({
   sky: { color: colors.ink2, fontFamily: font.m, fontSize: 11, flexShrink: 0 },
   tag: { fontFamily: font.b, fontSize: 12, letterSpacing: 0.8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, borderWidth: 1, overflow: "hidden", flexShrink: 0 },
   host: { color: "#F2F6FC", borderColor: "rgba(34,211,216,0.7)" },
-  cohost: { color: "#FFB66E", borderColor: "rgba(255,182,110,0.8)" },
+  cohost: { color: "#F2A65E", borderColor: "rgba(242,166,94,0.8)" },
   you: { color: "#9BE7C4", borderColor: "rgba(155,231,196,0.7)" },
   roleBtn: { color: colors.acc, fontFamily: font.b, fontSize: 12 },
   roleHit: { minHeight: 32, justifyContent: "center", paddingLeft: 44, paddingTop: 4 },
@@ -99,4 +100,4 @@ const st = StyleSheet.create({
   muted: { color: colors.ink3, backgroundColor: colors.surf2 },
   more: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   moreText: { color: colors.acc, fontFamily: font.sb, fontSize: 15 },
-});
+}));

@@ -12,6 +12,7 @@ const { spawn } = require("child_process");
 const paths = require("./paths");
 const runtime = require("./runtime");
 const shell = require("./shell");
+const updaterHost = require("./updater-load").loadHost();
 
 const HOME = paths.homeDir(process.env, os.homedir());
 const plan = paths.isolationPlan(process.env, HOME);
@@ -25,6 +26,8 @@ let quitting = false;
 let supervisor = null;
 let startedByUs = false;
 let secret = "";
+let desktopOrigin = "";
+let updater = null;
 const connectState = { connected: false };
 
 function readJson(file) {
@@ -194,7 +197,7 @@ async function injectSession(origin, token) {
 
 async function signInAndConnect(port, desktopPort) {
   const origin = "http://127.0.0.1:" + port;
-  const desktopOrigin = "http://127.0.0.1:" + desktopPort;
+  desktopOrigin = "http://127.0.0.1:" + desktopPort;
   const authSpec = shell.loopbackAuthRequest(desktopOrigin, secret);
   const auth = await postJson(authSpec.url, authSpec.headers, authSpec.body);
   if (!auth || auth.status !== 200) throw new Error("auth");
@@ -261,6 +264,7 @@ function createWindow() {
   });
   win.on("closed", () => { win = null; });
   win.loadFile(path.join(__dirname, "starting.html"));
+  if (updater) updater.attachWindow(win);
 }
 
 function showWindow() {
@@ -351,8 +355,29 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", () => showWindow());
   app.whenReady().then(() => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(shell.menuTemplate("Star Party")));
-    return boot();
+    updater = updaterHost.startUpdater({
+      app,
+      ipcMain,
+      BrowserWindow,
+      dialog,
+      userDataDir: app.getPath("userData"),
+      httpGet,
+      getOrigin: () => desktopOrigin,
+      getHeaders: () => ({
+        "X-StarParty-Desktop": "1",
+        "X-StarParty-Desktop-Secret": secret,
+      }),
+      fallbackVersion: "1.0.3.4",
+      onQuitForUpdate() {
+        quitting = true;
+        if (startedByUs && supervisor) supervisor.stop();
+        app.quit();
+      },
+    });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(shell.menuTemplate("Star Party", {
+      checkForUpdates() { if (updater) updater.check(true); },
+    })));
+    return boot().then(() => { if (win && updater) updater.attachWindow(win); });
   });
   app.on("activate", () => showWindow());
   app.on("before-quit", () => {

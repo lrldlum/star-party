@@ -178,9 +178,15 @@ app.include_router(profile_router)
 from .version_routes import router as version_router  # noqa: E402
 
 app.include_router(version_router)
+from .update_routes import router as update_router  # noqa: E402
+
+app.include_router(update_router)
 from .onboarding_routes import router as onboarding_router  # noqa: E402
 
 app.include_router(onboarding_router)
+from .timelapse_routes import router as timelapse_router  # noqa: E402
+
+app.include_router(timelapse_router)
 
 
 @app.on_event("startup")
@@ -471,6 +477,12 @@ def pair_device(body: PairBody, request: Request):
 
 
 def _register_bytes(db, user: User, filename: str, data: bytes) -> dict:
+    from .engine.seestar import is_stacked_name
+    if filename and is_stacked_name(filename):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{Path(filename).name} is a Seestar on-device stack (Stacked_*.fit), not a light frame. Upload the individual Light_*.fit subs.",
+        )
     _require_consent(user)
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(Sub).where(Sub.sha256 == digest))
@@ -869,11 +881,17 @@ def dashboard(request: Request):
 
 @app.get("/fields", response_class=HTMLResponse)
 def fields_page(request: Request):
+    from .webapp import SPA_SERVED, spa_response
+    if SPA_SERVED:
+        return spa_response()
     return templates.TemplateResponse(request, "browse.html", {"user": _page_user(request)})
 
 
 @app.get("/fields/{target_id}", response_class=HTMLResponse)
 def field_page(target_id: int, request: Request):
+    from .webapp import SPA_SERVED, spa_response
+    if SPA_SERVED:
+        return spa_response()
     return templates.TemplateResponse(request, "target.html", {"user": _page_user(request), "target_id": target_id})
 
 

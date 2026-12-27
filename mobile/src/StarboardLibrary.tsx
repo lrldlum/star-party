@@ -4,6 +4,7 @@ import { getServer, getToken } from "./api";
 import { MASTER_KIND_LABEL, sortMasters } from "./calibrationStatus";
 import { duration } from "./libraryUtils";
 import { getLibrary, type LibraryMaster, type LibraryStack, type TargetMasterRow } from "./parties";
+import { NightEmergenceExport } from "./NightEmergenceExport";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 
@@ -70,6 +71,7 @@ function StackCard({ row, thumb, onOpen }: { row: LibraryStack; thumb: string; o
       <div className="sb-party-card-actions">
         {onOpen ? <button className="sb-button sb-secondary" type="button" onClick={onOpen}>View</button> : null}
         {row.share_url ? <a className="sb-button sb-amber" href={row.share_url} download>Export</a> : null}
+        <NightEmergenceExport stackId={row.stack_id} partyId={row.party_id} targetName={row.target || row.party_name} compact />
       </div>
     </article>
   );

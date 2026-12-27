@@ -29,8 +29,8 @@ export function TonightSkyCard({ partyId, narrowband = false }: { partyId?: numb
   return (
     <Pressable testID="tonights-sky" accessibilityRole="button" accessibilityLabel="Tonight's sky"
       onPress={() => router.push({ pathname: "/sky-checker", params: partyId ? { party: String(partyId) } : {} })}
-      style={{ backgroundColor: "#102330", borderRadius: 16, borderWidth: 1, borderColor: "#22D3D8", padding: 14, marginTop: 12 }}>
-      <Text style={{ color: "#22D3D8", fontFamily: font.b, fontSize: 11, letterSpacing: 1 }}>TONIGHT'S SKY</Text>
+      style={{ backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 14, marginTop: 12 }}>
+      <Text style={{ color: "#A1A1A6", fontFamily: font.b, fontSize: 11, letterSpacing: 0.6 }}>TONIGHT'S SKY</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
         <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 18, flex: 1 }}>{line}</Text>
         {bortle != null ? <BortleChip bortle={bortle} size="md" /> : null}

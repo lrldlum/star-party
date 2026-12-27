@@ -36,6 +36,8 @@ class _Sink:
 def test_adapter_selection_smb_and_folder():
     assert select_adapter(None) == "smb"
     assert select_adapter("asiair") == "smb"
+    assert select_adapter("seestar") == "smb"
+    assert select_adapter("seestar", "folder") == "folder"
     assert select_adapter("stellavita") == "smb"
     assert select_adapter("stellarmate") == "smb"
     assert select_adapter("nina") == "folder"
@@ -54,6 +56,11 @@ def test_asiair_config_stays_default_without_ecosystem_hints():
     assert hinted["ecosystem"] == "stellavita"
     assert "StellaVita" in hinted["share_names"]
     assert "stellavita.local" in hinted["mdns_names"]
+    seestar = load_config(apply_smb_config({}, "seestar"))
+    assert seestar["ecosystem"] == "seestar"
+    assert "EMMC Images" in seestar["share_names"]
+    assert "MyWorks" in seestar["light_roots"]
+    assert "seestar.local" in seestar["mdns_names"]
 
 
 def test_select_source_keeps_asiair_puller_and_builds_folder_watcher(tmp_path: Path):
@@ -69,6 +76,24 @@ def test_select_source_keeps_asiair_puller_and_builds_folder_watcher(tmp_path: P
     assert stellavita._cfg["ecosystem"] == "stellavita"
     assert "StellaVita" in stellavita._cfg["share_names"]
     stellavita.stop()
+
+    seestar = select_source({}, FakePlatform(), tmp_path / "data-seestar", tmp_path / "root-seestar", ecosystem_id="seestar")
+    assert isinstance(seestar, AsiairSourceImpl)
+    assert seestar._cfg["ecosystem"] == "seestar"
+    assert "MyWorks" in seestar._cfg["light_roots"]
+    seestar.stop()
+
+    watched = tmp_path / "MyWorks"
+    watched.mkdir()
+    seestar_folder = select_source(
+        {"folder_fallback": str(watched)},
+        FakePlatform(),
+        tmp_path / "data-seestar-folder",
+        tmp_path / "root-seestar-folder",
+        ecosystem_id="seestar",
+    )
+    assert isinstance(seestar_folder, FolderWatchSource)
+    seestar_folder.stop()
 
     folder = tmp_path / "nina"
     folder.mkdir()

@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
     width: 1280,
     height: 800,
     title: "Star Party",
-    icon: path.join(__dirname, "starparty.png"),
+    icon: path.join(__dirname, "starparty_app_icon.png"),
     backgroundColor: "#04080E",
     autoHideMenuBar: true,
     frame: true,

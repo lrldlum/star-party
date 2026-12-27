@@ -49,6 +49,7 @@ export type TelemetryPayload = {
   live?: boolean;
   party?: { name?: string; target?: string | null; live?: boolean; status?: string; created_at?: string | null } | null;
   preview?: { version?: number; age_s?: number | null; paused?: boolean; updated_at?: string | null } | null;
+  latest_accepted?: { sub_number?: number; frame_count?: number; display_name?: string; exposure_s?: number | null; revision?: number | null; received_at?: string | null } | null;
   array?: TelemetryRig[];
   members?: Array<{
     member_id?: string;

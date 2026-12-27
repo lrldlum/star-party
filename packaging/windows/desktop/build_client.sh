@@ -5,10 +5,29 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$HERE"
 
-if [ ! -f starparty.ico ]; then
-  echo "starparty.ico is missing" >&2
-  exit 1
+ICON_DIR="${STARPARTY_ICON_DIR:-$ROOT/assets/icons}"
+if [ -f "$ICON_DIR/starparty_app.ico" ]; then
+  cp -f "$ICON_DIR/starparty_app.ico" starparty_app.ico
+  cp -f "$ICON_DIR/starparty_app.ico" starparty.ico
 fi
+if [ -f "$ICON_DIR/starparty_app_icon.png" ]; then
+  cp -f "$ICON_DIR/starparty_app_icon.png" starparty_app_icon.png
+  cp -f "$ICON_DIR/starparty_app_icon.png" starparty.png
+elif [ -f "$ICON_DIR/starparty.png" ]; then
+  cp -f "$ICON_DIR/starparty.png" starparty.png
+fi
+if [ -f "$ICON_DIR/starparty_installer.ico" ]; then
+  cp -f "$ICON_DIR/starparty_installer.ico" starparty_installer.ico
+fi
+if [ -f "$ICON_DIR/starparty_installer_icon.png" ]; then
+  cp -f "$ICON_DIR/starparty_installer_icon.png" starparty_installer_icon.png
+fi
+for icon in starparty_app.ico starparty_app_icon.png starparty_installer.ico starparty_installer_icon.png; do
+  if [ ! -f "$icon" ]; then
+    echo "$icon is missing" >&2
+    exit 1
+  fi
+done
 if [ ! -d node_modules/electron ]; then
   npm install --no-audit --no-fund
 fi
@@ -16,7 +35,7 @@ fi
 STAGE="$HERE/client-stage"
 rm -rf "$STAGE" client-unpacked
 mkdir -p "$STAGE"
-cp client.js client-main.js client-preload.js preload.js calibration-picker.js shell.js runtime.js overlay.js starparty.ico starparty.png "$STAGE/"
+cp client.js client-main.js client-preload.js preload.js calibration-picker.js shell.js runtime.js overlay.js starparty_app.ico starparty_app_icon.png starparty.ico starparty.png "$STAGE/"
 node overlay.js "$ROOT" "$STAGE/overlay"
 bash stage_calibration_deps.sh "$STAGE/overlay"
 mkdir -p "$STAGE/webapp"
@@ -25,6 +44,8 @@ cat > "$STAGE/package.json" << 'EOF'
 {
   "name": "starparty",
   "productName": "Star Party",
+  "author": "Polaroy Technologies LLC",
+  "homepage": "https://polaroytech.com",
   "main": "client-main.js"
 }
 EOF
@@ -34,8 +55,10 @@ npx electron-packager "$STAGE" StarParty \
   --out="$HERE/client-unpacked" \
   --overwrite \
   --asar=false \
-  --executable-name=StarParty
-cp -f starparty.ico starparty.png "$HERE/client-unpacked/StarParty-win32-x64/"
+  --executable-name=StarParty \
+  --app-copyright="Copyright © 2026 Polaroy Technologies LLC. All rights reserved."
+node set_exe_icon.js "$HERE/client-unpacked/StarParty-win32-x64/StarParty.exe" starparty_app.ico
+cp -f starparty_app.ico starparty_app_icon.png starparty.ico starparty.png "$HERE/client-unpacked/StarParty-win32-x64/"
 python3 - << 'PY'
 import os, pathlib
 root = pathlib.Path("client-unpacked/StarParty-win32-x64")

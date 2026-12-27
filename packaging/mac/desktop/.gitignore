@@ -1,7 +1,8 @@
 node_modules/
+updater/
 out/
 dist/
 runtime-stage/
 *.dmg
-*.icns
+starparty.icns
 .venv/

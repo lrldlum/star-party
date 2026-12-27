@@ -6,7 +6,7 @@
     "version": "1.0.3.4",
     "orientation": "default",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
@@ -20,6 +20,7 @@
           "_smb._tcp"
         ],
         "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are.",
+        "NSHumanReadableCopyright": "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.",
         "ITSAppUsesNonExemptEncryption": false
       },
       "buildNumber": "4"
@@ -94,7 +95,11 @@
       },
       "eas": {
         "projectId": "56b23826-1273-4cf3-8ecc-97743fd61641"
-      }
+      },
+      "publisher": "Polaroy Technologies LLC",
+      "copyright": "© 2026 Polaroy Technologies LLC",
+      "website": "https://polaroytech.com",
+      "supportEmail": "info@polaroytech.com"
     },
     "owner": "polaroytech"
   }

@@ -153,6 +153,8 @@ CAMERAS = [
     {"model": "ZWO ASI6200MC Pro", "color": "osc", "pixel_um": 3.76, "width_px": 9576, "height_px": 6388},
     {"model": "ZWO ASI585MC Pro", "color": "osc", "pixel_um": 2.9, "width_px": 3840, "height_px": 2160},
     {"model": "ZWO ASI678MC", "color": "osc", "pixel_um": 2.0, "width_px": 3840, "height_px": 2160},
+    {"model": "Seestar S50", "color": "osc", "pixel_um": 2.9, "width_px": 1920, "height_px": 1080},
+    {"model": "Seestar S30", "color": "osc", "pixel_um": 2.9, "width_px": 1920, "height_px": 1080},
     {"model": "QHY268M", "color": "mono", "pixel_um": 3.76, "width_px": 6280, "height_px": 4210},
     {"model": "QHY268C", "color": "osc", "pixel_um": 3.76, "width_px": 6280, "height_px": 4210},
     {"model": "Player One Poseidon-C Pro", "color": "osc", "pixel_um": 3.76, "width_px": 6244, "height_px": 4168},
@@ -161,6 +163,8 @@ CAMERAS = [
 ]
 TELESCOPES = [
     {"model": "Justin's 600 mm Newtonian (150 mm f/4)", "aperture_mm": 150, "focal_mm": 600},
+    {"model": "Seestar S50", "aperture_mm": 50, "focal_mm": 250},
+    {"model": "Seestar S30", "aperture_mm": 30, "focal_mm": 150},
     {"model": "80 mm f/5 refractor", "aperture_mm": 80, "focal_mm": 400},
     {"model": "William Optics RedCat 51", "aperture_mm": 51, "focal_mm": 250},
     {"model": "William Optics Zenithstar 61", "aperture_mm": 61, "focal_mm": 360},
@@ -179,7 +183,8 @@ TELESCOPES = [
 ]
 MOUNTS = [{"model": m} for m in ("ZWO AM5", "ZWO AM3", "Sky-Watcher EQ6-R Pro", "Sky-Watcher HEQ5 Pro",
                                   "Sky-Watcher Star Adventurer GTi", "iOptron CEM40", "iOptron CEM26",
-                                  "iOptron GEM28", "Celestron CGEM II", "Celestron AVX", "Rainbow Astro RST-135")]
+                                  "iOptron GEM28", "Celestron CGEM II", "Celestron AVX", "Rainbow Astro RST-135",
+                                  "Seestar alt-azimuth")]
 REDUCERS = [{"model": "None", "factor": 1.0}, {"model": "0.8x reducer / flattener", "factor": 0.8},
             {"model": "0.79x reducer / flattener", "factor": 0.79}, {"model": "0.72x reducer", "factor": 0.72},
             {"model": "0.7x reducer", "factor": 0.7}, {"model": "Celestron 0.7x EdgeHD reducer", "factor": 0.7},

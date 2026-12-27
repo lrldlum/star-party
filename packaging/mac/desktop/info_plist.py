@@ -29,7 +29,7 @@ def info_plist(version: str, build: str) -> dict[str, object]:
         "CFBundleShortVersionString": version,
         "CFBundlePackageType": "APPL",
         "CFBundleExecutable": EXECUTABLE,
-        "CFBundleIconFile": "starparty.icns",
+        "CFBundleIconFile": "starparty_app.icns",
         "CFBundleInfoDictionaryVersion": "6.0",
         "LSMinimumSystemVersion": MIN_SYSTEM,
         "LSUIElement": False,
@@ -43,12 +43,15 @@ def info_plist(version: str, build: str) -> dict[str, object]:
         "LSApplicationCategoryType": "public.app-category.photography",
         "NSSupportsAutomaticTermination": False,
         "NSQuitAlwaysKeepsWindows": False,
+        "NSHumanReadableCopyright": "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.",
     }
 
 
 def assert_plist(plist: dict[str, object]) -> None:
     if plist.get("CFBundleIdentifier") != BUNDLE_ID:
         raise SystemExit("bundle id must be com.polaroytech.starparty.desktop")
+    if plist.get("NSHumanReadableCopyright") != "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.":
+        raise SystemExit("NSHumanReadableCopyright must name Polaroy Technologies LLC")
     if plist.get("LSMinimumSystemVersion") != MIN_SYSTEM:
         raise SystemExit("LSMinimumSystemVersion must be 14.0")
     if plist.get("LSUIElement") is not False:

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stackIdentity } from "./partySync";
 import { Image, PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { CrossfadeStackImage } from "./CrossfadeStackImage";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
@@ -21,6 +22,12 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { FullscreenLive } from "./FullscreenLive";
+import { ProgressiveTileLayer } from "./ProgressiveTileLayer";
+import { livePreviewUri } from "./progressiveTiles";
+import { useProgressivePreview } from "./useProgressivePreview";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
+import { stackIdFrom } from "./liveAnnotations";
+import { LiveImagePinsOverlay } from "./LiveImagePinsOverlay";
 import { activityLines } from "./asiair/job";
 import { useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
@@ -31,6 +38,8 @@ import {
   clampPan, clampScale, coverSize, doubleTap, fitSize, fullIsCurrent, MAX_ZOOM, MIN_ZOOM, panBounds, rubber, shouldLoadFull,
   viewportRect, wheelZoom, zoomLabel,
 } from "./zoom";
+import { shouldLoadTiles } from "./progressiveTiles";
+import { themedSheet } from "./themedStyles";
 
 const PREVIEW_PX = 1200;
 const MINI_H = 52;
@@ -59,15 +68,22 @@ type Props = {
   onFrameAspect?: (aspect: number) => void;
   /** Pixels to keep clear under a floating top bar. */
   topInset?: number;
+  pinRole?: string | null;
+  pinsEnabled?: boolean;
+  pinsClosed?: boolean;
+  canModeratePins?: boolean;
 };
 
 export function ZoomableLiveImage({
   stack, server, partyId, width, height, title = "", scale, hudPadL = 12, hudBottom = 12, isLandscape = false,
   chatCollapsed = false, onToggleChat, onToggleChrome, onZoomedChange, emptyAction, statusLine, hideVersion = false, fit = false, onFrameAspect, topInset = 0,
+  pinRole = null, pinsEnabled = false, pinsClosed = false, canModeratePins = false,
 }: Props) {
   const s = useAsiair();
   const { night, inspectColor, canvasTinted } = useNightMode();
-  const uri = stack?.preview_url ? server + stack.preview_url : null;
+  const [showLabels, toggleLabels] = useLiveLabels(false);
+  const annotationStackId = stackIdFrom(stack);
+  const uri = livePreviewUri(stack, server);
   const fullUri = stack?.full_url ? server + stack.full_url : null;
   const fullCurrent = fullIsCurrent(stack?.full_subs, stack?.preview_subs);
 
@@ -82,10 +98,15 @@ export function ZoomableLiveImage({
     setFullShown(null);
   }, [identity]);
   useEffect(() => {
+    setCommittedView({ scale: 1, x: 0, y: 0 });
+  }, [identity]);
+  useEffect(() => {
     if (!uri) { setShown(null); setFullShown(null); }
   }, [uri]);
   const [committed, setCommitted] = useState(1); // scale as of the last gesture end (labels, full-res)
+  const [committedView, setCommittedView] = useState({ scale: 1, x: 0, y: 0 });
   const [fullscreen, setFullscreen] = useState(false);
+  const [pinView, setPinView] = useState({ scale: 1, x: 0, y: 0 });
 
   const W = Math.max(1, width);
   const H = Math.max(1, height);
@@ -121,7 +142,10 @@ export function ZoomableLiveImage({
     }, () => {});
   }, [uri, onFrameAspect]);
 
-  const commit = useCallback((v: number) => setCommitted(Math.round(v * 100) / 100), []);
+  const commit = useCallback((v: number) => {
+    setCommitted(Math.round(v * 100) / 100);
+    setCommittedView({ scale: v, x: x.value, y: y.value });
+  }, []);
   const zoomedRef = useRef(false);
   const zoomedChange = useCallback((z: boolean) => {
     if (zoomedRef.current === z) return;
@@ -178,6 +202,7 @@ export function ZoomableLiveImage({
       const b = panBounds(sv.value, d.w, d.h, d.cw, d.ch);
       x.value = withDecay({ velocity: e.velocityX, clamp: [-b.x, b.x], rubberBandEffect: true });
       y.value = withDecay({ velocity: e.velocityY, clamp: [-b.y, b.y], rubberBandEffect: true });
+      runOnJS(commit)(sv.value);
     });
   // The first 24 pt of the left edge always belongs to the iOS swipe-back gesture.
   if (Platform.OS === "ios") pan.hitSlop({ left: -24 });
@@ -197,6 +222,13 @@ export function ZoomableLiveImage({
   const one = Gesture.Tap().requireExternalGestureToFail(dbl).onEnd(() => { runOnJS(toggleChrome)(); });
   const gesture = Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(dbl, one));
 
+  useAnimatedReaction(
+    () => ({ scale: sv.value, x: x.value, y: y.value }),
+    (next, prev) => {
+      if (!prev || next.scale !== prev.scale || next.x !== prev.x || next.y !== prev.y) runOnJS(setPinView)(next);
+    },
+  );
+
   const imageStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }, { translateY: y.value }, { scale: sv.value }],
   }));
@@ -214,6 +246,7 @@ export function ZoomableLiveImage({
     x.value = withTiming(0, { duration: motion.medium });
     y.value = withTiming(0, { duration: motion.medium });
     setCommitted(1);
+    setCommittedView({ scale: 1, x: 0, y: 0 });
   }, []);
 
   // Web: mouse wheel / trackpad pinch zooms about the cursor.
@@ -234,7 +267,10 @@ export function ZoomableLiveImage({
       x.value = next.x;
       y.value = next.y;
       clearTimeout(t);
-      t = setTimeout(() => setCommitted(Math.round(next.scale * 100) / 100), 120);
+      t = setTimeout(() => {
+        setCommitted(Math.round(next.scale * 100) / 100);
+        setCommittedView({ scale: next.scale, x: next.x, y: next.y });
+      }, 120);
     };
     node.addEventListener("wheel", onWheel, { passive: false });
     return () => { node.removeEventListener("wheel", onWheel); clearTimeout(t); };
@@ -254,8 +290,14 @@ export function ZoomableLiveImage({
   }
 
   // QA P3(a): full.jpg only while zoomed past 1.5x and past the preview's pixels; never latched.
-  const wantFull = shouldLoadFull(committed, cover.w, PREVIEW_PX, PixelRatio.get());
+  // Progressive tiles replace the ~18 MB full.jpg when the server advertises tile metadata.
+  const wantTiles = shouldLoadTiles(committed) && !!stack?.tiles?.url_template;
+  const wantFull = !wantTiles && shouldLoadFull(committed, cover.w, PREVIEW_PX, PixelRatio.get());
   const fullSrc = wantFull && fullUri && fullCurrent ? fullUri : null;
+  const tileViewport = viewportRect(committedView, W, H, cover.w, cover.h);
+  const progressive = useProgressivePreview({
+    stack, server, scale: committed, viewport: tileViewport, fitW: cover.w, pixelRatio: PixelRatio.get(),
+  });
   const zoomed = committed > 1.05;
   const version = stack?.preview_version ?? stack?.stack_version;
   const layer = { position: "absolute" as const, width: cover.w, height: cover.h };
@@ -267,26 +309,29 @@ export function ZoomableLiveImage({
         <GestureDetector gesture={gesture}>
           <View style={StyleSheet.absoluteFill} testID="live-gesture-area">
             <Animated.View pointerEvents="none" style={[{ position: "absolute", left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }, imageStyle]}>
-              {shown ? <Image source={{ uri: shown }} style={imageBox} resizeMode={resize} testID="live-preview" /> : null}
+              <CrossfadeStackImage
+                uri={uri}
+                identity={identity}
+                resizeMode={resize}
+                imageStyle={imageBox}
+                testID="live-preview"
+                onReady={(next) => {
+                  if (!shown) {
+                    diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((next.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
+                  }
+                  setShown(next);
+                }}
+              />
               {canvasTinted && Platform.OS !== "web" ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#FF0000", mixBlendMode: "multiply" }]} testID="live-canvas-tint" /> : null}
-              {uri && uri !== shown ? (
-                <Image
-                  key={uri}
-                  source={{ uri }}
-                  style={[imageBox, { opacity: shown ? 0 : 1 }]}
-                  resizeMode={resize}
-                  onLoad={() => {
-                    if (!shown) {
-                      diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
-                    }
-                    setShown(uri);
-                  }}
-                />
-              ) : null}
               {fullShown && fullCurrent ? <Image source={{ uri: fullShown }} style={layer} resizeMode="cover" /> : null}
               {fullSrc && fullSrc !== fullShown ? (
                 <Image key={fullSrc} source={{ uri: fullSrc }} style={[layer, { opacity: 0 }]} resizeMode="cover" onLoad={() => setFullShown(fullSrc)} />
               ) : null}
+              {wantTiles ? (
+                <ProgressiveTileLayer meta={progressive.meta} wanted={progressive.wanted} tiles={progressive.tiles}
+                  revision={progressive.revision} width={cover.w} height={cover.h} />
+              ) : null}
+              <LiveAnnotationsOverlay stackId={annotationStackId} enabled={showLabels} night={night} width={cover.w} height={cover.h} version={version} />
             </Animated.View>
           </View>
         </GestureDetector>
@@ -323,6 +368,7 @@ export function ZoomableLiveImage({
             </Pressable>
           ) : null}
           {statusLine ? <Text style={styles.pillText} testID="watching-live">{statusLine}</Text> : <View style={{ flex: 1 }} pointerEvents="none" />}
+          <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
           <CanvasTintToggle />
           <View>
             <Animated.View pointerEvents={zoomed ? "none" : "auto"} style={fitOnly}>
@@ -338,13 +384,26 @@ export function ZoomableLiveImage({
         </View>
       ) : null}
 
-      <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent} />
+      {pinsEnabled && shown ? (
+        <LiveImagePinsOverlay
+          partyId={String(partyId)}
+          role={pinRole}
+          closed={pinsClosed}
+          aspect={aspect}
+          view={pinView}
+          imageBox={{ left: (W - cover.w) / 2, top: inset + (stageH - cover.h) / 2, width: cover.w, height: cover.h }}
+          canModerate={canModeratePins}
+        />
+      ) : null}
+
+      <FullscreenLive visible={fullscreen} onClose={() => setFullscreen(false)} uri={uri ?? shown} title={title} subs={accepted} fullUri={fullUri} fullCurrent={fullCurrent}
+        tileMeta={stack?.tiles ?? null} server={server} stackId={annotationStackId} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  stage: { backgroundColor: "#02050A", overflow: "hidden", alignItems: "center", justifyContent: "center" },
+const styles = themedSheet(() => ({
+  stage: { backgroundColor: "#03060a", overflow: "hidden", alignItems: "center", justifyContent: "center" },
   emptyWrap: { alignItems: "center", gap: 16, paddingHorizontal: 24, paddingTop: 40 },
   empty: { color: colors.ink2, textAlign: "center", fontSize: 14, lineHeight: 19, fontFamily: font.r },
   emptyBtn: { height: 50, borderRadius: 25, backgroundColor: colors.pri, paddingHorizontal: 24, alignItems: "center", justifyContent: "center",
@@ -357,4 +416,4 @@ const styles = StyleSheet.create({
   circle: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.hud, borderWidth: 1, borderColor: colors.hair, alignItems: "center", justifyContent: "center" },
   mini: { position: "absolute", right: 0, bottom: 0, borderRadius: 8, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)", backgroundColor: "#000" },
   miniRect: { position: "absolute", borderWidth: 1.5, borderColor: colors.pri, borderRadius: 2 },
-});
+}));

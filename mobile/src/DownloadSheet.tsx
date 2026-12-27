@@ -4,13 +4,14 @@
 import { useState } from "react";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, Text, View } from "react-native";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { type AsiairStorage, STORAGE_LABEL } from "./asiair/sendToAsiair";
 import {
   asiairFilterName, DOWNLOAD_FORMATS, type DownloadFormat, type DownloadItem, downloadAllName, downloadAllUrl, downloadFileName, downloadUrl, rawLine, type RawSummary, zipContents,
 } from "./downloads";
 import { colors, font } from "./theme";
+import { themedSheet } from "./themedStyles";
 
 export type SheetTarget = { item: string; label: string } | { all: true };
 
@@ -134,7 +135,7 @@ export function DownloadSheet({ target, onClose, server, partyId, partyName, tar
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   scrim: { flex: 1, backgroundColor: "rgba(0,0,0,.55)" },
   sheet: { backgroundColor: colors.glass2, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 34, borderColor: colors.line, borderWidth: 1 },
   grab: { alignSelf: "center", width: 44, height: 5, borderRadius: 3, backgroundColor: colors.line, marginBottom: 10 },
@@ -166,4 +167,4 @@ const s = StyleSheet.create({
   fill: { height: 6, backgroundColor: colors.teal },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 8 },
   ok: { fontFamily: font.r, color: colors.teal, marginTop: 8 },
-});
+}));

@@ -63,14 +63,23 @@ def identify(path: str, header: bytes | None) -> Identified:
         return Identified(frame_type=None, conflict=False, header=None, fallback=None)
     fallback = fallback_frame_type(path)
     header_kind: str | None = None
+    parsed_cards: dict | None = None
     if header:
         try:
             parsed: FitsHeader = parse_fits_header(header)
+            parsed_cards = parsed.cards
             header_kind = _header_type(parsed.cards)
         except ValueError:
             header_kind = None
         if header_kind is None and header.startswith(b"XISF0100"):
             header_kind = _header_type({"IMAGETYP": _xisf_imagetyp(header)})
+        stackcnt = None if parsed_cards is None else parsed_cards.get("STACKCNT")
+        try:
+            stacked = stackcnt is not None and float(stackcnt) > 1
+        except (TypeError, ValueError):
+            stacked = False
+        if stacked:
+            return Identified(frame_type=None, conflict=False, header="skip", fallback=fallback)
     if header_kind == "skip":
         return Identified(frame_type=None, conflict=False, header="skip", fallback=fallback)
     if header_kind is not None:

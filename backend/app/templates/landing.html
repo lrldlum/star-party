@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}StackTogether · one field, every rig{% endblock %}
+{% block title %}Star Party · one field, every rig{% endblock %}
 {% block body %}
 <section class="hero">
   <div>
     <p class="kicker">Live collaborative stacking</p>
     <h1>Everyone’s subs. One deeper master.</h1>
-    <p class="lede">Point your phone at the ASIAIR share while you image. StackTogether plate-solves each calibrated light, matches it to everyone else on that patch of sky, and keeps a 32-bit FITS master you can finish in PixInsight.</p>
+    <p class="lede">Point your phone at the ASIAIR share while you image. Star Party plate-solves each calibrated light, matches it to everyone else on that patch of sky, and keeps a 32-bit FITS master you can finish in PixInsight.</p>
     <p class="actions">
       <a class="btn party" href="/party">Star Party</a>
       <a class="btn" href="/signup">Start a night</a>
@@ -72,5 +72,5 @@ fetch("/api/parties?status=open").then((r) => r.json()).then((payload) => {
     <p>Bad subs are rejected or down-weighted. The rest are reprojected, weighted by exposure and noise, and winsorized-sigma-clipped into a float32 FITS.</p>
   </article>
 </section>
-<p class="note">Upload calibrated lights only. StackTogether does not apply darks, bias, or flats. A desktop bridge can do the same job from a Raspberry Pi or a laptop if you would rather not use the phone.</p>
+<p class="note">Upload calibrated lights only. Star Party does not apply darks, bias, or flats. A desktop bridge can do the same job from a Raspberry Pi or a laptop if you would rather not use the phone.</p>
 {% endblock %}

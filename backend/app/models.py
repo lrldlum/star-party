@@ -33,7 +33,7 @@ class User(Base):
     sqm_device: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bortle_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)  # site the class was tied to
     bortle_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Imaging ecosystem chosen during onboarding (asiair, nina, ...). Null until setup.
+    # Imaging ecosystem chosen during onboarding (asiair, seestar, nina, ...). Null until setup.
     ecosystem_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Push preference toggles. Null on older rows means on.
     notify_join_requests: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
@@ -469,3 +469,22 @@ class Invite(Base):
     max_uses: Mapped[int] = mapped_column(Integer, default=10)
     uses: Mapped[int] = mapped_column(Integer, default=0)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartyPin(Base):
+    """A short callout dropped on the live stack. Coordinates are normalized to [0, 1]."""
+
+    __tablename__ = "party_pins"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    party_id: Mapped[int] = mapped_column(ForeignKey("parties.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    x: Mapped[float] = mapped_column(Float)
+    y: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(String(140))
+    author: Mapped[str] = mapped_column(String(80))
+    color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    ttl_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

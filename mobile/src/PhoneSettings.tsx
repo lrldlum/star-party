@@ -2,9 +2,14 @@ import { Link, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, ApiError, getServer, isSameOriginWeb, setServer, setToken } from "./api";
+import { COPYRIGHT_SHORT, PUBLISHER, SUPPORT_EMAIL, WEBSITE_HOST } from "./branding";
 import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
+import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
+import { AppearanceSegmented } from "./Appearance";
+import { useNightMode } from "./NightMode";
+import { themedSheet } from "./themedStyles";
 
 type MeUser = {
   display_name?: string;
@@ -32,6 +37,7 @@ function applyNight(next: boolean) {
 
 function PhoneSettings() {
   const router = useRouter();
+  const nightMode = useNightMode();
   const [user, setUser] = useState<MeUser | null>(null);
   const [error, setError] = useState("");
   const [lat, setLat] = useState("");
@@ -40,12 +46,14 @@ function PhoneSettings() {
   const [server, setServerValue] = useState("");
   const [serverNote, setServerNote] = useState("");
   const [night, setNight] = useState(false);
+  const [arrivalMuted, setArrivalMuted] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const sameOrigin = isSameOriginWeb();
-  const canNight = Platform.OS === "web";
+  const canNight = true;
 
   const load = useCallback(async () => {
-    setNight(nightOn());
+    setNight(nightMode.night || nightOn());
+    setArrivalMuted(readArrivalMuted());
     if (!sameOrigin) getServer().then(setServerValue).catch(() => {});
     try {
       const body = await api("/api/me");
@@ -141,6 +149,11 @@ function PhoneSettings() {
 
       <View style={s.card} testID="settings-display">
         <Text style={s.kicker}>DISPLAY PREFERENCES</Text>
+        <Text style={s.name}>Appearance</Text>
+        <Text style={s.muted}>System follows this device. Light and Dark stay until you change them. Red night mode stays a separate switch.</Text>
+        <View style={{ marginTop: 10, marginBottom: 8 }}>
+          <AppearanceSegmented />
+        </View>
         {canNight ? (
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -151,7 +164,7 @@ function PhoneSettings() {
               <Switch
                 testID="settings-night-mode"
                 value={night}
-                onValueChange={(next) => { applyNight(next); setNight(next); }}
+                onValueChange={(next) => { nightMode.setNight(next); applyNight(next); setNight(next); }}
                 trackColor={{ false: colors.line, true: colors.pri }}
                 accessibilityRole="switch"
                 accessibilityLabel="Red night mode"
@@ -160,6 +173,23 @@ function PhoneSettings() {
             </View>
           </View>
         ) : <Text style={s.muted}>Display stays in the Star Party dark theme on this phone.</Text>}
+        <View style={s.row}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.name}>Live sub toasts</Text>
+            <Text style={s.muted}>A quiet banner when a member's accepted sub lands. Turn off for zero toasts.</Text>
+          </View>
+          <View style={s.switchHit}>
+            <Switch
+              testID="settings-arrival-toasts"
+              value={!arrivalMuted}
+              onValueChange={(on) => { writeArrivalMuted(!on); setArrivalMuted(!on); }}
+              trackColor={{ false: colors.line, true: colors.pri }}
+              accessibilityRole="switch"
+              accessibilityLabel="Live sub toasts"
+              accessibilityState={{ checked: !arrivalMuted }}
+            />
+          </View>
+        </View>
       </View>
 
       <View style={s.card} testID="settings-tools">
@@ -177,6 +207,14 @@ function PhoneSettings() {
         </Pressable>
       </View>
 
+      <View style={s.card} testID="settings-legal">
+        <Text style={s.kicker}>ABOUT & LEGAL</Text>
+        <Text style={s.name}>{PUBLISHER}</Text>
+        <Text style={s.muted}>{COPYRIGHT_SHORT}</Text>
+        <Text style={s.muted}>{WEBSITE_HOST}</Text>
+        <Text style={s.muted}>{SUPPORT_EMAIL}</Text>
+      </View>
+
       <Pressable style={s.advanced} onPress={() => setAdvanced((open) => !open)} testID="settings-advanced">
         <Text style={s.buttonText}>{advanced ? "Hide Advanced" : "Advanced"}</Text>
       </Pressable>
@@ -191,26 +229,26 @@ function PhoneSettings() {
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent" },
-  content: { padding: 16, paddingBottom: 48, width: "100%", maxWidth: "100%" },
-  title: { color: colors.ink, fontSize: 28, fontFamily: font.b, textAlign: "left" },
+  content: { padding: 20, paddingBottom: 48, width: "100%", maxWidth: "100%" },
+  title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", textAlign: "left" },
   lead: { color: colors.muted, fontFamily: font.r, marginTop: 6, marginBottom: 8, lineHeight: 20 },
-  card: { backgroundColor: colors.glass2, borderColor: colors.line, borderWidth: 1, borderRadius: 16, padding: 16, marginTop: 12, width: "100%" },
-  kicker: { color: colors.pri, fontFamily: font.b, fontSize: 11, letterSpacing: 1, marginBottom: 8 },
+  card: { backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.06)", padding: 16, marginTop: 12, width: "100%" },
+  kicker: { color: colors.muted, fontFamily: font.sb, fontSize: 11, fontWeight: "600", letterSpacing: 0.6, marginBottom: 8, textTransform: "uppercase" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
   muted: { color: colors.muted, fontFamily: font.r, marginTop: 6, lineHeight: 20 },
   label: { color: colors.ink3, fontFamily: font.b, fontSize: 12, marginTop: 12, marginBottom: 6, letterSpacing: 0.4 },
-  input: { backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, minHeight: 44, fontFamily: font.r, fontSize: 16 },
-  button: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.line2, alignItems: "center", justifyContent: "center", marginTop: 10, paddingHorizontal: 14 },
-  buttonText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
-  primary: { minHeight: 44, borderRadius: 12, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 12 },
-  primaryText: { color: colors.priInk, fontFamily: font.b, fontSize: 15 },
+  input: { backgroundColor: colors.field, color: colors.ink, borderColor: colors.fieldLine, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, minHeight: 44, fontFamily: font.r, fontSize: 16 },
+  button: { minHeight: 44, alignItems: "flex-start", justifyContent: "center", marginTop: 4, paddingHorizontal: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hair },
+  buttonText: { color: colors.ink, fontFamily: font.sb, fontSize: 16 },
+  primary: { height: 32, borderRadius: 16, backgroundColor: colors.pri, alignItems: "center", justifyContent: "center", marginTop: 12, alignSelf: "flex-start", paddingHorizontal: 16 },
+  primaryText: { color: colors.priInk, fontFamily: font.b, fontSize: 14 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 4 },
   switchHit: { minWidth: 44, minHeight: 28, alignItems: "center", justifyContent: "center" },
   advanced: { minHeight: 44, marginTop: 16, alignItems: "flex-start", justifyContent: "center" },
   ok: { color: colors.acc, fontFamily: font.sb, marginTop: 8 },
   err: { color: colors.err, fontFamily: font.r, marginTop: 8 },
-});
+}));
 
 export default withV5(PhoneSettings, { art: "app", top: true });

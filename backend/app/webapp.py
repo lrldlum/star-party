@@ -44,13 +44,17 @@ NIGHT_IMAGE_FILTER = (
     'html.night.canvas-color [data-testid="live-image"],'
     'html.night.canvas-color img[data-testid="live-image"],'
     'html.night.canvas-color [data-testid="live-stage-image"] img,'
-    'html.night.canvas-color [data-testid="fullscreen-live"] img{filter:none!important}'
+    'html.night.canvas-color [data-testid="fullscreen-live"] img,'
+    'html.night.canvas-color [data-testid="theater-live"],'
+    'html.night.canvas-color [data-testid="theater-live-image"],'
+    'html.night.canvas-color [data-testid="theater-live"] img{filter:none!important}'
     '</style>'
 )
 
 DESKTOP_STYLE = (
     NIGHT_IMAGE_FILTER +
     '<link id="starparty-desktop" rel="stylesheet" href="/static/starboard/starboard.css">'
+    '<link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css">'
     '<meta name="starparty-desktop" content="desktop">'
     # The local host relays SMB for the ASIAIR connect/browse screens (host/core/smb_bridge.py).
     '<meta name="starparty-smb-bridge" content="same-origin">'
@@ -69,8 +73,8 @@ DESKTOP_STYLE = (
     'apply(on());'
     'var busy=false;'
     'function paint(el){busy=true;var next=on();el.setAttribute("aria-pressed",next?"true":"false");'
-    'el.innerHTML="<span>Red-Light Night Mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#FF0000":"#1E2A3D")+'
-    '";position:relative;flex:none;display:inline-block\\"><span style=\\"position:absolute;top:3px;width:20px;height:20px;border-radius:10px;background:"+(next?"#140000":"#fff")+";left:"+(next?"21px":"3px")+"\\"></span></span>";'
+    'el.innerHTML="<span>Red-Light Night Mode</span><span style=\\"width:44px;height:26px;border-radius:13px;background:"+(next?"#FF0000":"rgba(255,255,255,.12)")+'
+    '";position:relative;flex:none;display:inline-block\\"><span style=\\"position:absolute;top:3px;width:20px;height:20px;border-radius:10px;background:"+(next?"#140000":"#F5F5F7")+";left:"+(next?"21px":"3px")+"\\"></span></span>";'
     'busy=false;}'
     'function row(){if(busy)return;var here=/\\/profile\\/?$/.test(location.pathname);'
     'var el=document.getElementById("sp-night-row");'
@@ -80,7 +84,7 @@ DESKTOP_STYLE = (
     'if(!card||!card.parentElement)return;'
     'el=document.createElement("button");el.id="sp-night-row";el.type="button";'
     'el.setAttribute("data-testid","night-mode-toggle");'
-    'el.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:12px;padding:14px 16px;border-radius:16px;border:1px solid #1E2A3D;background:rgba(16,24,39,.92);color:#EEF3F8;font:600 15px Inter,system-ui,sans-serif;text-align:left;";'
+    'el.style.cssText="display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-top:12px;padding:12px 0;border:0;border-top:1px solid rgba(255,255,255,.09);border-bottom:1px solid rgba(255,255,255,.09);background:transparent;color:#F5F5F7;font:600 15px Inter,system-ui,sans-serif;text-align:left;";'
     'el.onclick=function(){apply(!on());paint(el);};'
     'card.parentElement.insertBefore(el,card.nextSibling);paint(el);}'
     'new MutationObserver(row).observe(document.documentElement,{childList:true,subtree:true});row();'
@@ -91,7 +95,7 @@ DESKTOP_STYLE = (
 SPA_ROUTES = [
     "/", "/login", "/signup", "/party", "/party/create", "/party/host", "/party/join", "/party/vote", "/party/{party_id}", "/sky", "/sky-checker", "/master",
     "/library", "/asiair", "/asiair/{rest:path}", "/profile", "/profile/{rest:path}", "/tonight", "/capture", "/settings",
-    "/onboarding",
+    "/onboarding", "/fields", "/fields/{target_id}", "/party/settings",
 ]
 
 # Never answered with the app: the API, sockets, static files and the engine keep their JSON / plain 404s.
@@ -121,6 +125,19 @@ def index_html(desktop: bool = False) -> str:
         return hit[1]
     raw = path.read_text(encoding="utf-8")
     html = raw.replace("</head>", MARKER + "</head>", 1) if "starparty-api" not in raw else raw
+    if 'id="sp-light-overrides"' not in html:
+        html = html.replace(
+            "</head>",
+            '<link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css">'
+            "<script>try{var p=localStorage.getItem('sp-appearance')||'system';"
+            "if(p!=='light'&&p!=='dark'&&p!=='system')p='system';"
+            "var sys=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';"
+            "var r=localStorage.getItem('sp-night')==='1'?'night':(p==='system'?sys:p);"
+            "var el=document.documentElement;el.dataset.appearance=p;el.dataset.theme=r;"
+            "el.classList.toggle('light-mode',r==='light');el.classList.toggle('dark-mode',r==='dark');"
+            "el.style.colorScheme=r==='light'?'light':'dark';}catch(e){}</script></head>",
+            1,
+        )
     if desktop and 'id="starparty-desktop"' not in html:
         host_marker = '<meta name="starparty-local-host" content="1">' if local_host else ""
         html = html.replace("</head>", DESKTOP_STYLE + host_marker + "</head>", 1)

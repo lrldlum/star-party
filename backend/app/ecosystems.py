@@ -36,7 +36,13 @@ def _eco(
     ssid_prefixes: list[str] | None = None,
     folder_hints: list[str] | None = None,
     models: list[str] | None = None,
+    setup_steps: list[str] | None = None,
+    rig_profiles: list[dict] | None = None,
+    ingest_formats: list[str] | None = None,
 ) -> dict:
+    formats = list(ingest_formats) if ingest_formats else (
+        ["fits", "xisf"] if adapter == ADAPTER_FOLDER or ADAPTER_FOLDER in adapters else ["fits"]
+    )
     return {
         "id": id,
         "label": label,
@@ -48,13 +54,15 @@ def _eco(
         "find_label": find_label,
         "watch_label": watch_label,
         "setup_prompt": setup_prompt,
+        "setup_steps": list(setup_steps or []),
         "share_names": list(share_names or []),
         "light_roots": list(light_roots or []),
         "mdns_names": list(mdns_names or []),
         "ssid_prefixes": list(ssid_prefixes or []),
         "folder_hints": list(folder_hints or []),
         "models": list(models or []),
-        "ingest_formats": ["fits", "xisf"] if adapter == ADAPTER_FOLDER or ADAPTER_FOLDER in adapters else ["fits"],
+        "rig_profiles": deepcopy(rig_profiles or []),
+        "ingest_formats": formats,
     }
 
 
@@ -75,6 +83,57 @@ ECOSYSTEMS: tuple[dict, ...] = (
         mdns_names=ASIAIR_MDNS,
         ssid_prefixes=["ASIAIR_", "ASIAIR-"],
         models=["ASIAIR Plus", "ASIAIR Pro", "ASIAIR Mini"],
+    ),
+    _eco(
+        id="seestar",
+        label="ZWO Seestar",
+        short="Seestar",
+        vendor="ZWO",
+        adapter=ADAPTER_SMB,
+        adapters=[ADAPTER_SMB, ADAPTER_FOLDER],
+        connect_label="Connect Seestar",
+        find_label="Find Seestar",
+        watch_label="Watch Seestar Folder",
+        setup_prompt=(
+            "Star Party reads individual Light_*.fit subs from a Seestar S50 or S30. "
+            "Turn on Save Each Frame, skip the device Stacked_*.fit files, and never write to the telescope."
+        ),
+        setup_steps=[
+            "In the Seestar app, open Advanced settings and turn on Save Each Frame before you start imaging. Subs cannot be recovered later if this was off.",
+            "Station mode: join the Seestar to the same Wi-Fi as the host, then Connect Seestar. Star Party reads the EMMC Images share and the MyWorks folder.",
+            "USB / station storage: plug the Seestar into the host with USB-C. It appears as a Seestar drive. Copy MyWorks, or watch that folder.",
+            "Folder watch: point Star Party at a copied MyWorks folder. Individual lights live in <target>_sub as Light_*.fit. Stacked_*.fit files are the on-device stack and are skipped.",
+            "Star Party only reads. It never writes, renames, or deletes files on the Seestar.",
+        ],
+        share_names=["EMMC Images", "Images", "Seestar", "MyWorks"],
+        light_roots=["MyWorks", ""],
+        mdns_names=["seestar.local", "s50.local", "s30.local"],
+        ssid_prefixes=["S50_", "S30_", "Seestar_", "S50-", "S30-"],
+        folder_hints=["MyWorks", "Seestar/MyWorks"],
+        models=["Seestar S50", "Seestar S30"],
+        ingest_formats=["fits"],
+        rig_profiles=[
+            {
+                "id": "s50",
+                "model": "Seestar S50",
+                "name": "Seestar S50",
+                "camera": {"model": "Seestar S50", "color": "osc", "pixel_um": 2.9, "width_px": 1920, "height_px": 1080},
+                "telescope": {"model": "Seestar S50", "aperture_mm": 50, "focal_mm": 250},
+                "mount": {"model": "Seestar alt-azimuth"},
+                "reducer": {"model": "None", "factor": 1.0},
+                "binning": 1,
+            },
+            {
+                "id": "s30",
+                "model": "Seestar S30",
+                "name": "Seestar S30",
+                "camera": {"model": "Seestar S30", "color": "osc", "pixel_um": 2.9, "width_px": 1920, "height_px": 1080},
+                "telescope": {"model": "Seestar S30", "aperture_mm": 30, "focal_mm": 150},
+                "mount": {"model": "Seestar alt-azimuth"},
+                "reducer": {"model": "None", "factor": 1.0},
+                "binning": 1,
+            },
+        ],
     ),
     _eco(
         id="stellavita",

@@ -2,7 +2,10 @@ import { Link, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, setToken } from "./api";
+import { COPYRIGHT_SHORT, PUBLISHER, SUPPORT_EMAIL, WEBSITE_HOST, WEBSITE_URL } from "./branding";
 import { parseCoord } from "./settingsCoords";
+import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
+import { AppearanceSegmented } from "./Appearance";
 
 type MeUser = {
   display_name?: string;
@@ -36,6 +39,7 @@ export function StarboardSettings() {
   const [locationError, setLocationError] = useState("");
   const [savingLocation, setSavingLocation] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [arrivalMuted, setArrivalMuted] = useState(() => readArrivalMuted());
 
   const load = useCallback(async () => {
     try {
@@ -147,7 +151,14 @@ export function StarboardSettings() {
 
         <section className="sb-settings-card" aria-labelledby="sb-settings-display" data-testid="settings-display">
           <h2 id="sb-settings-display">Display Preferences</h2>
-          <p>Red night mode keeps the desktop window dark-adapted. Full color stays the default.</p>
+          <p>Appearance follows System by default. Red night mode stays a separate one-tap override.</p>
+          <div className="sb-settings-row" data-testid="settings-appearance">
+            <div>
+              <strong>Appearance</strong>
+              <p>System tracks this computer. Light and Dark stay until you change them.</p>
+            </div>
+            <AppearanceSegmented />
+          </div>
           <div className="sb-settings-row">
             <div>
               <strong>Red night mode</strong>
@@ -155,6 +166,15 @@ export function StarboardSettings() {
             </div>
             <button className="sb-button" type="button" data-testid="settings-night-mode" aria-pressed={night} onClick={toggleNight}>
               {night ? "On" : "Off"}
+            </button>
+          </div>
+          <div className="sb-settings-row">
+            <div>
+              <strong>Live sub toasts</strong>
+              <p>A quiet banner when a member's accepted sub lands. Turn off for zero toasts.</p>
+            </div>
+            <button className="sb-button" type="button" data-testid="settings-arrival-toasts" aria-pressed={!arrivalMuted} onClick={() => { const next = !arrivalMuted; writeArrivalMuted(next); setArrivalMuted(next); }}>
+              {arrivalMuted ? "Off" : "On"}
             </button>
           </div>
         </section>
@@ -181,6 +201,17 @@ export function StarboardSettings() {
               {signingOut ? "Signing out…" : "Sign Out"}
             </button>
           </div>
+        </section>
+
+        <section className="sb-settings-card" aria-labelledby="sb-settings-legal" data-testid="settings-legal">
+          <h2 id="sb-settings-legal">About & Legal</h2>
+          <p>Star Party is published by {PUBLISHER}.</p>
+          <dl className="sb-settings-meta">
+            <div><dt>Publisher</dt><dd>{PUBLISHER}</dd></div>
+            <div><dt>Copyright</dt><dd>{COPYRIGHT_SHORT}</dd></div>
+            <div><dt>Website</dt><dd><a href={WEBSITE_URL}>{WEBSITE_HOST}</a></dd></div>
+            <div><dt>Support</dt><dd><a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></dd></div>
+          </dl>
         </section>
       </div>
 

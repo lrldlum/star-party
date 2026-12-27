@@ -1,4 +1,9 @@
-"""Write a macOS .icns from the Star Party PNG. Uses PNG payloads (macOS 10.7+)."""
+"""Write a macOS .icns from a Star Party PNG. Uses PNG payloads (macOS 10.7+).
+
+The approved frames-and-star icons ship as starparty_app.icns and
+starparty_installer.icns. This helper rebuilds an .icns from
+starparty_app_icon.png or starparty_installer_icon.png when a build needs it.
+"""
 
 from __future__ import annotations
 

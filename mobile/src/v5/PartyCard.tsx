@@ -8,6 +8,7 @@ import { partyTitle } from "../parties";
 import { partyPhase } from "../partyUtils";
 import { colors, font } from "../theme";
 import { cardArt, cardArtKey } from "./art";
+import { themedSheet } from "../themedStyles";
 
 function hours(sec?: number) {
   const h = (sec ?? 0) / 3600;
@@ -50,7 +51,7 @@ export function PartyCard({ p, onPress, compact, cta, onMember, testID }: { p: P
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   card: { borderRadius: 22, overflow: "hidden", backgroundColor: colors.surf, marginBottom: 12, borderWidth: 1, borderColor: colors.hair },
   chips: { position: "absolute", top: 12, left: 12, right: 12, flexDirection: "row", gap: 6, flexWrap: "wrap" },
   chip: { height: 26, borderRadius: 13, backgroundColor: "rgba(3,6,11,0.55)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 5 },
@@ -61,4 +62,4 @@ const s = StyleSheet.create({
   meta: { color: colors.ink2, fontSize: 13, fontFamily: font.r, marginTop: 2 },
   cta: { height: 32, borderRadius: 16, backgroundColor: colors.pri, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
   ctaText: { color: colors.priInk, fontSize: 13, fontFamily: font.b },
-});
+}));

@@ -1,8 +1,9 @@
 // iPhone contributor timeline. Same payload as Windows 1.0.3.4 ContributorTimeline.
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import type { TimelinePayload } from "./starboard/ContributorTimeline";
 import { font } from "./theme";
 import { phone, phoneType } from "./phoneTokens";
+import { themedSheet } from "./themedStyles";
 
 const TONE: Record<string, string> = {
   L: "#F2F6FC",
@@ -11,8 +12,8 @@ const TONE: Record<string, string> = {
   B: "#7FA8FF",
   Ha: "#F7A8C8",
   HA: "#F7A8C8",
-  OIII: "#22D3D8",
-  SII: "#FFB66E",
+  OIII: "#62D6BE",
+  SII: "#F2A65E",
   OSC: "#C9B6FF",
 };
 
@@ -140,7 +141,7 @@ export function PhoneTimeline({ data, loading }: { data: TimelinePayload | null;
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   card: {
     backgroundColor: phone.surface,
     borderRadius: 16,
@@ -171,4 +172,4 @@ const styles = StyleSheet.create({
   rejected: { opacity: 0.45, borderWidth: 1, borderColor: phone.live },
   gap: { position: "absolute", top: 0, bottom: 0, backgroundColor: "rgba(142,160,181,0.22)" },
   pause: { position: "absolute", top: 0, width: 3, height: "100%", backgroundColor: phone.amber },
-});
+}));

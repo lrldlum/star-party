@@ -60,17 +60,27 @@ function AsiairTransfer() {
         {s.live.on ? <Pressable style={styles.ghost} onPress={() => asiair.stopLive()}><Text style={styles.ghostText}>Stop live mode</Text></Pressable> : null}
       </View>
 
+      <View style={styles.card} testID="preupload-gate">
+        <Text style={styles.stepTitle}>Before upload</Text>
+        <Pressable onPress={() => asiair.setPreuploadGate(!s.preupload.enabled)} testID="preupload-toggle">
+          <Text style={styles.mutedSmall}>{s.preupload.enabled ? "On" : "Off"} · Skip cloudy, trailed, or blank lights before upload</Text>
+        </Pressable>
+        <Text style={styles.mutedSmall} testID="preupload-skipped">Skipped before upload: {s.queue.skipped}</Text>
+        {s.preupload.lastReason ? <Text style={styles.error}>{s.preupload.lastReason}</Text> : null}
+        {s.queue.skipped ? <Pressable style={styles.ghost} onPress={() => asiair.forceSkippedUploads()} testID="force-skipped"><Text style={styles.ghostText}>Force upload skipped lights</Text></Pressable> : null}
+      </View>
+
       <View style={styles.card}>
         <Text style={styles.stepTitle}>Upload to {s.stackName ?? "the party"}</Text>
         <Text style={styles.mutedSmall}>
-          {s.queue.done} sent · {s.queue.queued + s.queue.uploading} waiting · {s.queue.failed} failed
+          {s.queue.done} sent · {s.queue.queued + s.queue.uploading} waiting · {s.queue.failed} failed · {s.queue.skipped} skipped
         </Text>
         {s.queue.queued > 0 ? <Text style={styles.mutedSmall}>Subs wait safely on this phone while it has no internet (normal on the ASIAIR hotspot) and go out on their own when it does.</Text> : null}
         {!s.stackId ? <Text style={styles.error}>Open Connect ASIAIR from a party so copied subs know which stack to join.</Text> : null}
         <Pressable style={styles.ghost} onPress={() => asiair.retryUploads()}><Text style={styles.ghostText}>Retry uploads now</Text></Pressable>
         {s.queue.recent.slice(0, 12).map((i) => (
           <Text key={i.id} style={i.state === "failed" ? styles.error : styles.mutedSmall}>
-            {i.state === "done" ? "✓" : i.state === "failed" ? "✕" : "…"} {i.frameType ? `[${i.frameType}] ` : ""}{i.filename}{i.subStatus ? ` · ${i.subStatus}` : ""}{i.error && i.state !== "done" ? ` · ${i.error}` : ""}
+            {i.state === "done" ? "✓" : i.state === "failed" || i.state === "skipped" ? "✕" : "…"} {i.frameType ? `[${i.frameType}] ` : ""}{i.filename}{i.subStatus ? ` · ${i.subStatus}` : ""}{i.error && i.state !== "done" ? ` · ${i.error}` : ""}
           </Text>
         ))}
       </View>

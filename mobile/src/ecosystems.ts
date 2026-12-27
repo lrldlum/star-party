@@ -21,6 +21,17 @@ export type Ecosystem = {
   folder_hints: string[];
   models: string[];
   ingest_formats: string[];
+  setup_steps?: string[];
+  rig_profiles?: Array<{
+    id: string;
+    model: string;
+    name: string;
+    camera: { model: string; color: "osc" | "mono"; pixel_um: number; width_px: number; height_px: number };
+    telescope: { model: string; aperture_mm: number; focal_mm: number };
+    mount: { model: string };
+    reducer: { model: string; factor: number };
+    binning: number;
+  }>;
 };
 
 export const ECOSYSTEMS: Ecosystem[] = [
@@ -30,6 +41,29 @@ export const ECOSYSTEMS: Ecosystem[] = [
     share_names: ["EMMC Images", "Udisk Images", "Images", "Samba"], light_roots: ["Autorun/Light", "Plan/Light", "Plan"],
     mdns_names: ["asiair.local", "asiair.lan"], ssid_prefixes: ["ASIAIR_", "ASIAIR-"], folder_hints: [],
     models: ["ASIAIR Plus", "ASIAIR Pro", "ASIAIR Mini"], ingest_formats: ["fits"] },
+  { id: "seestar", label: "ZWO Seestar", short: "Seestar", vendor: "ZWO", adapter: "smb", adapters: ["smb", "folder"],
+    connect_label: "Connect Seestar", find_label: "Find Seestar", watch_label: "Watch Seestar Folder",
+    setup_prompt: "Star Party reads individual Light_*.fit subs from a Seestar S50 or S30. Turn on Save Each Frame, skip the device Stacked_*.fit files, and never write to the telescope.",
+    setup_steps: [
+      "In the Seestar app, open Advanced settings and turn on Save Each Frame before you start imaging. Subs cannot be recovered later if this was off.",
+      "Station mode: join the Seestar to the same Wi-Fi as the host, then Connect Seestar. Star Party reads the EMMC Images share and the MyWorks folder.",
+      "USB / station storage: plug the Seestar into the host with USB-C. It appears as a Seestar drive. Copy MyWorks, or watch that folder.",
+      "Folder watch: point Star Party at a copied MyWorks folder. Individual lights live in <target>_sub as Light_*.fit. Stacked_*.fit files are the on-device stack and are skipped.",
+      "Star Party only reads. It never writes, renames, or deletes files on the Seestar.",
+    ],
+    share_names: ["EMMC Images", "Images", "Seestar", "MyWorks"], light_roots: ["MyWorks", ""],
+    mdns_names: ["seestar.local", "s50.local", "s30.local"], ssid_prefixes: ["S50_", "S30_", "Seestar_", "S50-", "S30-"],
+    folder_hints: ["MyWorks", "Seestar/MyWorks"], models: ["Seestar S50", "Seestar S30"], ingest_formats: ["fits"],
+    rig_profiles: [
+      { id: "s50", model: "Seestar S50", name: "Seestar S50",
+        camera: { model: "Seestar S50", color: "osc", pixel_um: 2.9, width_px: 1920, height_px: 1080 },
+        telescope: { model: "Seestar S50", aperture_mm: 50, focal_mm: 250 },
+        mount: { model: "Seestar alt-azimuth" }, reducer: { model: "None", factor: 1 }, binning: 1 },
+      { id: "s30", model: "Seestar S30", name: "Seestar S30",
+        camera: { model: "Seestar S30", color: "osc", pixel_um: 2.9, width_px: 1920, height_px: 1080 },
+        telescope: { model: "Seestar S30", aperture_mm: 30, focal_mm: 150 },
+        mount: { model: "Seestar alt-azimuth" }, reducer: { model: "None", factor: 1 }, binning: 1 },
+    ] },
   { id: "stellavita", label: "ToupTek StellaVita", short: "StellaVita", vendor: "ToupTek", adapter: "smb", adapters: ["smb"],
     connect_label: "Connect StellaVita", find_label: "Find StellaVita", watch_label: "Watch StellaVita",
     setup_prompt: "Star Party reads lights from the StellaVita SMB share. It never writes to the device.",

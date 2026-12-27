@@ -3,22 +3,30 @@
 // screen while the next one loads (no blank flashes); with no image yet, say what is happening.
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { CrossfadeStackImage } from "./CrossfadeStackImage";
 import { FullscreenLive } from "./FullscreenLive";
 import { fullIsCurrent } from "./zoom";
 import { activityLines } from "./asiair/job";
 import { asiair, useAsiair } from "./asiair/rn/controller";
 import { diag } from "./diag";
 import { colors, font, glassCard } from "./theme";
-import { CanvasTintToggle } from "./NightMode";
+import { CanvasTintToggle, useNightMode } from "./NightMode";
+import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
+import { stackIdFrom } from "./liveAnnotations";
 import { recalibrationOffer, skippedCalibrationLines } from "./calibrationStatus";
+import { livePreviewUri } from "./progressiveTiles";
+import { LIVE_CANVAS } from "./appearancePref";
 
 const time = (ms: number | null) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "not yet");
 
 export function LivePreview({ stack, server, partyId, width, title = "" }: { stack: any; server: string; partyId: string; width: number; title?: string }) {
   const [full, setFull] = useState(false);
   const s = useAsiair();
-  const uri = stack?.preview_url ? server + stack.preview_url : null;
+  const { night } = useNightMode();
+  const [showLabels, toggleLabels] = useLiveLabels(false);
+  const annotationStackId = stackIdFrom(stack);
+  const uri = livePreviewUri(stack, server);
   const [shown, setShown] = useState<string | null>(null);
   const [shownAt, setShownAt] = useState<number | null>(null);
   const job = s.job && s.job.partyId === String(partyId) ? s.job : null;
@@ -39,21 +47,28 @@ export function LivePreview({ stack, server, partyId, width, title = "" }: { sta
   return (
     <View>
       <Pressable onPress={() => shown && setFull(true)} disabled={!shown} accessibilityRole="imagebutton" accessibilityLabel="Open the live view fullscreen" testID="live-open-fullscreen">
-      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: "#080C16", overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }}>
-        {shown ? <Image source={{ uri: shown }} style={{ position: "absolute", width, height: "100%" }} resizeMode="contain" testID="live-preview" /> : null}
-        {uri && uri !== shown ? (
-          <Image key={uri} source={{ uri }} style={{ position: "absolute", width, height: "100%", opacity: shown ? 0 : 1 }} resizeMode="contain"
-            onLoad={() => {
-              if (!shown) diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((uri.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
-              setShown(uri); setShownAt(Date.now());
-            }} />
-        ) : null}
+      <View style={{ width, height: Math.round(width * 0.66), borderRadius: 12, backgroundColor: LIVE_CANVAS, overflow: "hidden", alignItems: "center", justifyContent: "center", marginTop: 12 }} testID="live-preview-canvas">
+        <CrossfadeStackImage
+          uri={uri}
+          resizeMode="contain"
+          imageStyle={{ position: "absolute", width, height: "100%" }}
+          testID="live-preview"
+          onReady={(next) => {
+            if (!shown) diag("first_preview_seen", { jobId: job?.id, partyId: String(partyId), version: Number((next.match(/[?&]v=(\d+)/) || [])[1]) || null, accepted });
+            setShown(next); setShownAt(Date.now());
+          }}
+        />
         {!uri && !shown ? <Text style={{ fontFamily: font.r, color: colors.muted, textAlign: "center", padding: 24 }} testID="live-empty">{empty}</Text> : null}
+        {shown ? <LiveAnnotationsOverlay stackId={annotationStackId} enabled={showLabels} night={night} width={width} height={Math.round(width * 0.66)} /> : null}
       </View>
       </Pressable>
       <FullscreenLive visible={full} onClose={() => setFull(false)} uri={uri ?? shown} title={title} subs={accepted}
-        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)} />
-      <CanvasTintToggle />
+        fullUri={stack?.full_url ? server + stack.full_url : null} fullCurrent={fullIsCurrent(stack?.full_subs, stack?.preview_subs)}
+        tileMeta={stack?.tiles ?? null} server={server} stackId={annotationStackId} />
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginTop: 8 }}>
+        <LiveAnnotationsToggle enabled={showLabels} onToggle={toggleLabels} night={night} compact />
+        <CanvasTintToggle />
+      </View>
       <Text style={{ fontFamily: font.r, color: colors.muted, marginTop: 8 }} testID="live-counts">
         {accepted} stacked · {received} received{stack?.rejected_count ? ` · ${stack.rejected_count} rejected` : ""}{calText ? ` · calibration: ${calText}` : ""}
         {shown ? ` · v${(shown.match(/[?&]v=(\d+)/) || [])[1] ?? "?"} at ${time(shownAt)}` : ""}

@@ -75,6 +75,7 @@ test("macOS menus include quit, close, copy and paste", () => {
   for (const role of ["quit", "close", "copy", "paste", "cut", "selectAll"]) {
     assert.match(labels, new RegExp(role));
   }
+  assert.match(labels, /Check for Updates/);
   const chrome = shell.windowChrome();
   assert.equal(chrome.titleBarStyle, "hiddenInset");
   assert.equal(chrome.frame, true);
