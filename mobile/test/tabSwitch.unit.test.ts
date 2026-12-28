@@ -22,14 +22,16 @@ const TABS = [
   { name: "Parties", file: "app/party/index.tsx", testID: "parties" },
   { name: "Live", file: "app/party/[id].tsx", testID: "live-dashboard" },
   { name: "Sky", file: "app/sky.tsx", testID: "sky-toggle-fov" },
+  { name: "Library", file: "app/library.tsx", testID: "phone-library" },
+  { name: "Calibration", file: "src/PhoneCalibration.tsx", testID: "phone-calibration" },
   { name: "Gear", file: "src/PhoneEquipment.tsx", testID: "phone-equipment" },
 ] as const;
 
 const ORDERS = [
-  ["Home", "Parties", "Live", "Sky", "Gear"],
-  ["Gear", "Sky", "Live", "Parties", "Home"],
-  ["Home", "Live", "Home", "Live", "Parties", "Sky", "Gear", "Home"],
-  ["Live", "Gear", "Live", "Sky", "Live", "Parties"],
+  ["Home", "Parties", "Live", "Sky", "Library", "Calibration", "Gear"],
+  ["Gear", "Calibration", "Library", "Sky", "Live", "Parties", "Home"],
+  ["Home", "Live", "Library", "Calibration", "Home", "Live", "Parties", "Sky", "Gear", "Home"],
+  ["Live", "Gear", "Live", "Sky", "Library", "Live", "Calibration", "Parties"],
 ] as const;
 
 test("tab bar keeps the sidebar mounted and replaces tab routes instead of stacking them", () => {
@@ -44,6 +46,8 @@ test("each phone tab is wrapped so a render error cannot kill the process", () =
   assert.match(read("src/v5/withV5.tsx"), /TabErrorBoundary/);
   assert.match(read("app/party/index.tsx"), /TabErrorBoundary/);
   assert.match(read("app/party/[id].tsx"), /TabErrorBoundary/);
+  assert.match(read("app/library.tsx"), /TabErrorBoundary/);
+  assert.match(read("app/calibration.tsx"), /TabErrorBoundary/);
   assert.match(read("src/TabErrorBoundary.tsx"), /componentDidCatch/);
 });
 

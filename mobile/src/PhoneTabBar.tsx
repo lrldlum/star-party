@@ -1,8 +1,7 @@
-// Five phone destinations: Home, Parties, Live, Sky, Gear.
-// Library, Fields, Profile, and Settings stay reachable from Gear (long-press) so existing routes remain.
+// Seven phone destinations: Home, Parties, Live, Sky, Library, Calibration, Gear.
 import { usePathname, useRouter } from "expo-router";
 import { useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "./api";
 import { isDesktopHostShell } from "./hosting";
@@ -24,13 +23,14 @@ const ICONS = {
   sky: "M12 3v2M12 19v2M3 12H5M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
   scope: "m3 11 15-7 2 4-15 7zm9 2v3m0 0-4 5m4-5 4 5m2-18 2-1 3 6-2 1",
   library: "M4 4h5v16H4zm7 0h4v16h-4zm6 2 3-1 3 14-3 1z",
+  calibration: "M4 7h16v12H4zM8 7V5h8v2M9 13h6",
   fields: "M3 3h18v18H3zM3 12h18M12 3v18",
   profile: "M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2zM16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   settings: "M10 3h4l.7 2.5 2.4 1.4 2.6-.7 2 3.5-1.8 1.9v2.8l1.8 1.9-2 3.5-2.6-.7-2.4 1.4-.7 2.5h-4l-.7-2.5-2.4-1.4-2.6.7-2-3.5 1.8-1.9v-2.8L2.3 9.7l2-3.5 2.6.7 2.4-1.4zM15 13a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
 } as const;
 
 const NATIVE: Record<keyof typeof ICONS, IconName> = {
-  home: "star", users: "users", live: "eye", sky: "sky", scope: "telescope", library: "layers", fields: "tabs", profile: "users", settings: "more",
+  home: "star", users: "users", live: "eye", sky: "sky", scope: "telescope", library: "layers", calibration: "drop", fields: "tabs", profile: "users", settings: "more",
 };
 
 function NavIcon({ name, color }: { name: keyof typeof ICONS; color: string }) {
@@ -48,11 +48,12 @@ const MAIN = [
   { href: "/party", label: "Parties", testID: "tab-parties", icon: "users" as const },
   { href: "/party", label: "Live", testID: "tab-live", icon: "live" as const, live: true },
   { href: "/sky", label: "Sky", testID: "tab-sky", icon: "sky" as const },
+  { href: "/library", label: "Library", testID: "tab-library", icon: "library" as const },
+  { href: "/calibration", label: "Calibration", testID: "tab-calibration", icon: "calibration" as const },
   { href: "/asiair", label: "Gear", testID: "tab-equipment", icon: "scope" as const },
 ] as const;
 
 const MORE = [
-  { href: "/library", label: "Library", icon: "library" as const },
   { href: "/fields", label: "Fields", icon: "fields" as const },
   { href: "/profile", label: "Profile", icon: "profile" as const },
   { href: "/settings", label: "Settings", icon: "settings" as const },
@@ -78,7 +79,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const { resolved } = useAppearance();
   const chrome = chromeColors(resolved);
   const browse = path === "/party" || path.startsWith("/party/join");
-  const width = phoneSidebarWidth();
+  const width = phoneSidebarWidth(ins.left);
   const hidden = isDesktopHostShell()
     || path === "/"
     || path.startsWith("/login")
@@ -125,9 +126,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
         browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null,
         {
           width: hidden ? 0 : width,
-          paddingTop: hidden ? 0 : 10,
-          paddingBottom: hidden ? 0 : 8,
-          paddingLeft: hidden ? 0 : phoneSidebarPadLeft(),
+          paddingTop: hidden ? 0 : 8,
+          paddingBottom: hidden ? 0 : 6,
+          paddingLeft: hidden ? 0 : phoneSidebarPadLeft(ins.left),
           backgroundColor: chrome.tabBar,
           borderRightColor: chrome.line,
           opacity: hidden ? 0 : 1,
@@ -142,17 +143,14 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
       {more ? (
         <View style={styles.more} testID="phone-more">
           {MORE.map((item) => (
-            <Pressable key={item.href} style={styles.moreItem} onPress={() => { setMore(false); router.push(item.href as never); }} accessibilityRole="button">
+            <Pressable key={item.href} style={styles.moreItem} onPress={() => { setMore(false); router.replace(item.href as never); }} accessibilityRole="button">
               <NavIcon name={item.icon} color={chrome.tabInactive} />
               <Text style={[styles.moreText, { color: chrome.ink }]}>{item.label}</Text>
             </Pressable>
           ))}
-          <View style={styles.moreItem} testID="phone-more-appearance">
-            <Text style={[styles.moreText, { color: chrome.ink }]}>Library, Fields, Profile, and Settings</Text>
-          </View>
         </View>
       ) : (
-        <View style={styles.railCol}>
+        <ScrollView style={styles.railScroll} contentContainerStyle={styles.railCol} showsVerticalScrollIndicator={false} testID="phone-tab-scroll">
           {MAIN.map((item) => {
             const on = activeFor(path, item);
             const iconColor = on ? chrome.tabActive : chrome.tabInactive;
@@ -178,7 +176,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
       )}
     </Frost>
   );
@@ -196,9 +194,10 @@ const styles = themedSheet(() => ({
     backgroundColor: phone.frost,
     justifyContent: "flex-start",
   },
-  brand: { paddingHorizontal: 10, paddingBottom: 8, minHeight: 24, justifyContent: "center" },
+  brand: { paddingHorizontal: 8, paddingBottom: 4, minHeight: 20, justifyContent: "center" },
   brandText: { fontFamily: font.b, fontSize: 12, fontWeight: "700" },
-  railCol: { paddingHorizontal: 6, gap: 2 },
+  railScroll: { flex: 1, minHeight: 0 },
+  railCol: { paddingHorizontal: 4, gap: 1, paddingBottom: 4 },
   railItem: {
     height: PHONE_SIDEBAR_ROW,
     minHeight: PHONE_SIDEBAR_ROW,
@@ -206,11 +205,11 @@ const styles = themedSheet(() => ({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
   },
   row: { flexDirection: "row", height: 49 },
   item: { flex: 1, minHeight: 49, alignItems: "center", justifyContent: "center" },
-  label: { fontFamily: font.m, fontSize: 12, fontWeight: "600", flexShrink: 1 },
+  label: { fontFamily: font.m, fontSize: 11, fontWeight: "600", flexShrink: 1 },
   labelOn: { fontFamily: font.b, fontWeight: "700" },
   more: { paddingHorizontal: 8, gap: 2 },
   moreItem: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 8 },

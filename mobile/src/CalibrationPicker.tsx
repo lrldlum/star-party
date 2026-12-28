@@ -35,8 +35,8 @@ function Choice({ title, active, onPress, disabled = false, checkbox = false, pr
     accessibilityRole={checkbox ? "checkbox" : "button"} aria-checked={checkbox ? !!active : undefined}
     accessibilityState={checkbox ? { checked: active, disabled } : { selected: active, disabled }}
     disabled={disabled} onPress={onPress} style={[styles.ghost, { marginTop: 0, alignItems: "flex-start", minHeight: 44, minWidth: 44, justifyContent: "center" },
-      active && { borderColor: "#21dce8" }, primary && { backgroundColor: "#21dce8" }, disabled && { opacity: 0.5 }]}>
-    <Text style={[styles.ghostText, active && { color: "#21dce8" }, primary && { color: colors.amberInk, fontWeight: "700" }]}>{checkbox && (active ? "☑︎  " : "☐  ")}{title}</Text>
+      active && { borderColor: colors.acc }, primary && { backgroundColor: colors.acc }, disabled && { opacity: 0.5 }]}>
+    <Text style={[styles.ghostText, active && { color: colors.acc }, primary && { color: colors.priInk, fontWeight: "700" }]}>{checkbox && (active ? "☑︎  " : "☐  ")}{title}</Text>
   </Pressable>;
 }
 

@@ -63,6 +63,8 @@ import { useSubArrivalMoments } from "../../src/useSubArrivalMoments";
 import { SubArrivalHost } from "../../src/SubArrivalToast";
 import { CalibrationProgress } from "../../src/CalibrationProgress";
 import { CalibrationSheet, type CalStart } from "../../src/CalibrationSheet";
+import { LiveCalibrationPicker } from "../../src/LiveCalibrationPicker";
+import type { CalibrationKind } from "../../src/asiair/names";
 import { PartyCalibrationCard } from "../../src/PartyCalibration";
 import { calibrationBadges, recalibrationOffer, savedPickBadges, skippedCalibrationLines, skippedKinds } from "../../src/calibrationStatus";
 import { calibrationEndpoint } from "../../src/calibrationSelection";
@@ -185,6 +187,7 @@ function PhonePartyRoom() {
   const kbH = useKeyboard();
   // Live calibration (SPEC §2.1, screens 11-15)
   const [calOpen, setCalOpen] = useState(false);
+  const [calPickKind, setCalPickKind] = useState<CalibrationKind | null>(null);
   const [calRun, setCalRun] = useState<null | (CalStart & { version: number | null; at: number })>(null);
   const [myStack, setMyStack] = useState<any>(null);
   const [compareOn, setCompareOn] = useState(false);
@@ -817,7 +820,7 @@ function PhonePartyRoom() {
                   <Text style={{ color: "#F5F5F7", fontFamily: font.r, fontSize: 14 }}>Waiting for the first preview.</Text>
                 </View>
               )}
-              <View style={{ position: "absolute", left: 10, right: 10, bottom: 8, minHeight: 36, borderRadius: 18, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: resolved === "light" ? "rgba(255,255,255,.92)" : "rgba(14,21,32,.82)" }} testID="live-look-bar">
+              <View style={{ position: "absolute", left: phoneHudPad(ins.left), right: phoneHudPad(ins.right), bottom: 8, minHeight: 36, borderRadius: 18, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: resolved === "light" ? "rgba(255,255,255,.92)" : "rgba(14,21,32,.82)" }} testID="live-look-bar">
                 {([["Stretch", lookStretch, setLookStretch, 0, 2], ["Black Point", lookBlack, setLookBlack, 0, 0.2], ["Saturation", lookSat, setLookSat, 0, 2]] as const).map(([label, value, setValue, min, max]) => (
                   <View key={label} style={{ flex: 1, minWidth: 0 }}>
                     <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 9 }} numberOfLines={1}>{label}</Text>
@@ -842,7 +845,7 @@ function PhonePartyRoom() {
                 </Pressable>
               </View>
             </View>
-            <View style={{ flex: 0.26, minWidth: 196, minHeight: 0, backgroundColor: colors.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line, paddingRight: 10 }} testID="live-inspector">
+            <View style={{ flex: 0.26, minWidth: 196, minHeight: 0, backgroundColor: colors.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.line, paddingRight: Math.max(10, ins.right) }} testID="live-inspector">
               <View style={{ flexDirection: "row", height: 28, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
                 {(["rigs", "calibration", "chat"] as const).map((tab) => (
                   <Pressable key={tab} onPress={() => setInspectTab(tab)} style={{ flex: 1, alignItems: "center", justifyContent: "center", borderBottomWidth: inspectTab === tab ? 2 : 0, borderBottomColor: colors.acc }} testID={`inspect-${tab}`}>
@@ -885,14 +888,28 @@ function PhonePartyRoom() {
                     </>
                   ) : (
                     <>
-                      {(["dark", "flat", "bias"] as const).map((kind) => {
+                      {([
+                        { kind: "dark" as const, title: "Master Dark" },
+                        { kind: "flat" as const, title: "Master Flat" },
+                        { kind: "bias" as const, title: "Master Bias" },
+                        { kind: "darkflat" as const, title: "Dark Flats" },
+                      ]).map((item) => {
                         const cam = party.party_calibration?.cameras?.[0];
-                        const row = cam?.kinds?.find((item: { kind?: string }) => item.kind === kind);
-                        const active = row?.mark === "check";
+                        const row = cam?.kinds?.find((entry: { kind?: string }) => entry.kind === item.kind);
+                        const ready = row?.mark === "check" || savedKinds.includes(item.kind);
                         return (
-                          <View key={kind} style={{ flexDirection: "row", justifyContent: "space-between", minHeight: 24, alignItems: "center" }}>
-                            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 12 }}>Master {kind[0].toUpperCase() + kind.slice(1)}</Text>
-                            <Text style={{ color: active ? "#16A34A" : colors.err, fontFamily: font.b, fontSize: 12 }}>{active ? "Active" : "Missing"}</Text>
+                          <View key={item.kind} style={{ flexDirection: "row", justifyContent: "space-between", minHeight: 28, alignItems: "center", gap: 6 }} testID={`live-cal-row-${item.kind}`}>
+                            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 12, flex: 1 }} numberOfLines={1}>{item.title}</Text>
+                            <Text style={{ color: ready ? "#16A34A" : colors.err, fontFamily: font.b, fontSize: 11 }} testID={`live-cal-status-${item.kind}`}>{ready ? "Ready" : "Missing"}</Text>
+                            <Pressable
+                              onPress={() => setCalPickKind(item.kind)}
+                              style={{ height: 22, paddingHorizontal: 8, borderRadius: 11, backgroundColor: colors.hudPill, borderWidth: 1, borderColor: colors.hudPillLine, justifyContent: "center" }}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Select ${item.title}`}
+                              testID={`live-cal-select-${item.kind}`}
+                            >
+                              <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 11 }}>Select</Text>
+                            </Pressable>
                           </View>
                         );
                       })}
@@ -963,6 +980,19 @@ function PhonePartyRoom() {
       <UncalibratedHelp visible={uncalOpen} onClose={() => setUncalOpen(false)} onAdd={() => { setUncalOpen(false); setCalOpen(true); }} />
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
+      <LiveCalibrationPicker
+        visible={!!calPickKind}
+        kind={calPickKind}
+        rigId={activeRig}
+        onClose={() => setCalPickKind(null)}
+        onChange={() => {
+          if (!activeRig) return;
+          api(calibrationEndpoint(activeRig)).then((body) => {
+            const kinds = [...new Set((body?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))] as string[];
+            setSavedKinds(kinds);
+          }).catch(() => {});
+        }}
+      />
 
       <Modal visible={toolsOpen} animationType="slide" transparent onRequestClose={() => setToolsOpen(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <View style={styles.sheetBackdrop}>

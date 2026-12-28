@@ -146,8 +146,8 @@ test("bottom tab bar keeps high-contrast active and inactive colors", () => {
   assert.match(tab, /chrome\.tabInactive/);
   assert.match(tab, /chrome\.tabBar/);
   assert.match(tab, /PHONE_SIDEBAR_ROW/);
-  assert.match(tab, /phoneSidebarWidth\(\)/);
-  assert.match(tab, /phoneSidebarPadLeft\(\)/);
+  assert.match(tab, /phoneSidebarWidth\(ins\.left\)/);
+  assert.match(tab, /phoneSidebarPadLeft\(ins\.left\)/);
   assert.doesNotMatch(tab, /paddingLeft: ins\.left/);
   assert.match(tab, /labelOn/);
   assert.match(tab, /flexDirection: "row"/);
@@ -202,7 +202,7 @@ test("chat name colours meet WCAG on Light Mode white and Dark Mode canvas", () 
   assert.match(chat, /line: \{ flex: 1, fontSize: 15, lineHeight: 20, fontFamily: font\.r, color: colors\.ink \}/);
 });
 
-test("app locks landscape and the five tabs use split landscape layouts", () => {
+test("app locks landscape and the seven tabs use split landscape layouts", () => {
   const appJson = JSON.parse(fs.readFileSync(path.join(MOBILE, "app.json"), "utf8"));
   assert.equal(appJson.expo.orientation, "landscape");
   const home = fs.readFileSync(path.join(MOBILE, "app/(tabs)/tonight.tsx"), "utf8");

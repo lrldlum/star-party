@@ -1,29 +1,30 @@
 // Landscape phone sidebar: compact Apple Music rail that bleeds to the physical left edge.
-// Safe-area insets must never become an outer blank gutter.
+// The background stays at x = 0. Inner content is padded by the left safe-area inset so icons
+// and labels sit clear of the Dynamic Island / speaker in landscape-left.
 
-export const PHONE_SIDEBAR_CONTENT = 140;
-export const PHONE_SIDEBAR_ROW = 28;
-export const PHONE_SIDEBAR_PAD = 18;
+export const PHONE_SIDEBAR_CONTENT = 132;
+export const PHONE_SIDEBAR_ROW = 26;
+export const PHONE_SIDEBAR_PAD = 10;
 export const PHONE_CONTENT_PAD = 12;
 export const SCREENSHOT_INSETS_KEY = "sp-screenshot-insets";
 
 export type PhoneInsets = { top: number; right: number; bottom: number; left: number };
 
-export function phoneSidebarWidth(_leftInset = 0): number {
-  return PHONE_SIDEBAR_CONTENT;
+export function phoneSidebarWidth(leftInset = 0): number {
+  return PHONE_SIDEBAR_CONTENT + Math.max(0, leftInset || 0);
 }
 
-export function phoneSidebarPadLeft(_leftInset = 0): number {
-  return PHONE_SIDEBAR_PAD;
+export function phoneSidebarPadLeft(leftInset = 0): number {
+  return Math.max(PHONE_SIDEBAR_PAD, leftInset || 0);
 }
 
-export function phoneSidebarContentWidth(sidebarWidth: number, _leftInset = 0): number {
-  return sidebarWidth;
+export function phoneSidebarContentWidth(sidebarWidth: number, leftInset = 0): number {
+  return Math.max(0, sidebarWidth - Math.max(0, leftInset || 0));
 }
 
-/** Modest inner pad for HUD controls. Never the full Dynamic Island inset. */
+/** Inner pad for HUD controls so they clear the Dynamic Island / speaker. */
 export function phoneHudPad(inset: number): number {
-  return Math.max(12, Math.min(Math.max(0, inset || 0) * 0.45, 24));
+  return Math.max(12, Math.max(0, inset || 0));
 }
 
 /** Web screenshot harness only. Real iOS/Android insets come from SafeAreaProvider. */

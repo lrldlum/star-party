@@ -16,6 +16,8 @@ import { NightEmergenceExport } from "../src/NightEmergenceExport";
 import { phone, phoneType } from "../src/phoneTokens";
 import { cardArt, cardArtKey } from "../src/v5/art";
 import { themedSheet } from "../src/themedStyles";
+import { AppearanceToggle } from "../src/Appearance";
+import { TabErrorBoundary } from "../src/TabErrorBoundary";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 
@@ -59,7 +61,10 @@ function PhoneLibrary() {
   return (
     <View style={st.screen} testID="phone-library">
     <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 20, paddingBottom: 28 }}>
-      <Text style={st.title} accessibilityRole="header">Library</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={st.title} accessibilityRole="header">Library</Text>
+        <AppearanceToggle compact />
+      </View>
       <Text style={st.body}>Finished stacks and master frames from your sessions.</Text>
       <View style={st.seg} accessibilityRole="tablist">
         {(["stacks", "masters"] as const).map((t) => (
@@ -212,5 +217,10 @@ const st = themedSheet(() => ({
 }));
 
 export default function LibraryScreen() {
-  return isDesktopHostShell() ? <StarboardLibrary /> : <PhoneLibrary />;
+  if (isDesktopHostShell()) return <StarboardLibrary />;
+  return (
+    <TabErrorBoundary name="Library">
+      <PhoneLibrary />
+    </TabErrorBoundary>
+  );
 }
