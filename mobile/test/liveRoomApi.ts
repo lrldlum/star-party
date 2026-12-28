@@ -303,7 +303,7 @@ export async function api(path: string, options: { method?: string } = {}) {
   if (path.includes("/parties/")) {
     const body = party();
     if (partyClosed) {
-      body.party = { ...body.party, status: "closed", state: "ended", close_reason: "host" };
+      body.party = { ...body.party, status: "closed", state: "ended", close_reason: "host" } as typeof body.party & { close_reason: string };
     }
     return body;
   }

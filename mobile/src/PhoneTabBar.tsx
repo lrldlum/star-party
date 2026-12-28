@@ -79,8 +79,11 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   const chrome = chromeColors(resolved);
   const browse = path === "/party" || path.startsWith("/party/join");
   const width = phoneSidebarWidth();
-  if (isDesktopHostShell()) return null;
-  if (path === "/" || path.startsWith("/login") || path.startsWith("/signup") || /^\/party\/\d+/.test(path)) return null;
+  const hidden = isDesktopHostShell()
+    || path === "/"
+    || path.startsWith("/login")
+    || path.startsWith("/signup")
+    || /^\/party\/\d+/.test(path);
   void force;
 
   async function currentPartyId(): Promise<string> {
@@ -98,34 +101,37 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   async function openLive() {
     const id = await currentPartyId();
     if (id) {
-      router.push({ pathname: "/party/[id]", params: { id } });
+      router.replace({ pathname: "/party/[id]", params: { id } });
       return;
     }
-    router.push("/party");
+    router.replace("/party");
   }
 
   async function openSky() {
     const id = await currentPartyId();
     if (id) {
-      router.push({ pathname: "/sky", params: { party: id } });
+      router.replace({ pathname: "/sky", params: { party: id } });
       return;
     }
-    router.push("/sky");
+    router.replace("/sky");
   }
 
   return (
     <Frost
       tone="tab"
+      pointerEvents={hidden ? "none" : "auto"}
       style={[
         styles.rail,
         browse && Platform.OS === "web" ? ({ backdropFilter: "blur(40px) saturate(160%)" } as object) : null,
         {
-          width,
-          paddingTop: 10,
-          paddingBottom: 8,
-          paddingLeft: phoneSidebarPadLeft(),
+          width: hidden ? 0 : width,
+          paddingTop: hidden ? 0 : 10,
+          paddingBottom: hidden ? 0 : 8,
+          paddingLeft: hidden ? 0 : phoneSidebarPadLeft(),
           backgroundColor: chrome.tabBar,
           borderRightColor: chrome.line,
+          opacity: hidden ? 0 : 1,
+          overflow: "hidden",
         },
       ]}
       testID="phone-tab-bar"
@@ -160,7 +166,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
                   setMore(false);
                   if ("live" in item && item.live) void openLive();
                   else if (item.href === "/sky") void openSky();
-                  else router.push(item.href as never);
+                  else router.replace(item.href as never);
                 }}
                 onLongPress={item.label === "Gear" ? () => setMore((open) => !open) : undefined}
                 accessibilityRole="button"

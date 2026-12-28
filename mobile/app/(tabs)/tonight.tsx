@@ -45,31 +45,36 @@ function Tonight() {
   const [forecast, setForecast] = useState<Forecast>(EMPTY_FORECAST);
   const [locationOpen, setLocationOpen] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(async function loadNight(retried = false): Promise<void> {
+  const load = useCallback(async function loadNight(retried = false, alive: () => boolean = () => true): Promise<void> {
     const token = await getToken();
+    if (!alive()) return;
     if (!token) {
       router.replace("/");
       return;
     }
     try {
       const profile = await api("/api/me");
+      if (!alive()) return;
       if (needsOnboarding(profile)) {
         router.replace("/onboarding");
         return;
       }
       setMe(profile);
       await hydrateLocalLocation();
+      if (!alive()) return;
       const [mine, library, rigs] = await Promise.all([
         listMyParties().catch(() => [] as PartySummary[]),
         getLibrary().catch(() => ({ stacks: [], masters: [], target_masters: [] })),
         api("/api/me/rigs").catch(() => ({ rigs: [] })),
       ]);
+      if (!alive()) return;
       const first = mine[0] || null;
       setParty(first);
       setStacks((library.stacks || []).slice(0, 4));
       const list = (rigs?.rigs || []) as any[];
       setRig(list.find((row) => row.is_default) || list[0] || null);
       const live: LiveForecast = await loadLiveForecast({ user: profile.user });
+      if (!alive()) return;
       setForecast({
         cloud: live.cloud,
         transparency: live.transparency,
@@ -79,14 +84,16 @@ function Tonight() {
       });
       setError("");
     } catch (err) {
+      if (!alive()) return;
       if (err instanceof ApiError && err.status === 401) {
         const current = await getToken();
+        if (!alive()) return;
         if (err.sentToken && current === err.sentToken) {
           await setToken(null);
           router.replace("/");
           return;
         }
-        if (!retried && current) return loadNight(true);
+        if (!retried && current) return loadNight(true, alive);
         if (!current) {
           router.replace("/");
           return;
@@ -97,7 +104,11 @@ function Tonight() {
       setError(err instanceof Error ? err.message : "Could not load your night.");
     }
   }, [router]);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    void load(false, () => live);
+    return () => { live = false; };
+  }, [load]));
 
   const hours = me ? `${(Number(me.stats?.exposure_s || 0) / 3600).toFixed(1)}h` : "—";
   const online = asiairState.phase === "connected";

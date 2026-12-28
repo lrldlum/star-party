@@ -170,27 +170,58 @@ export async function searchPlaces(query: string, fetchImpl: typeof fetch = fetc
   });
 }
 
-export async function readGpsLocation(): Promise<ObservingLocation | null> {
+type LocationModule = {
+  requestForegroundPermissionsAsync(): Promise<{ status: string }>;
+  getForegroundPermissionsAsync(): Promise<{ status: string }>;
+  getCurrentPositionAsync(opts?: { accuracy?: number }): Promise<{ coords: { latitude: number; longitude: number } }>;
+  getLastKnownPositionAsync?(opts?: { maxAge?: number }): Promise<{ coords: { latitude: number; longitude: number } } | null>;
+};
+
+function loadLocationModule(): LocationModule | null {
   try {
-    const geo = (globalThis as { navigator?: { geolocation?: Geolocation } }).navigator?.geolocation;
-    if (geo) {
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        geo.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
-      });
-      if (!validCoord(position.coords.latitude, position.coords.longitude)) return null;
-      return { label: "Current location", latitude: position.coords.latitude, longitude: position.coords.longitude, source: "gps" };
-    }
-  } catch { /* permission denied or unavailable */ }
+    const Location = require("expo-location") as LocationModule | null;
+    if (!Location || typeof Location.getCurrentPositionAsync !== "function") return null;
+    return Location;
+  } catch {
+    return null;
+  }
+}
+
+function fromCoords(latitude: unknown, longitude: unknown): ObservingLocation | null {
+  if (!validCoord(latitude, longitude)) return null;
+  return { label: "Current location", latitude: Number(latitude), longitude: Number(longitude), source: "gps" };
+}
+
+/** GPS lookup. Automatic forecast fallback never prompts; the Profile button may prompt. */
+export async function readGpsLocation(opts: { prompt?: boolean } = {}): Promise<ObservingLocation | null> {
+  const prompt = opts.prompt === true;
+  const web = typeof (globalThis as { document?: unknown }).document !== "undefined";
+  if (web) {
+    try {
+      const geo = (globalThis as { navigator?: { geolocation?: Geolocation } }).navigator?.geolocation;
+      if (geo) {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          geo.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
+        });
+        return fromCoords(position.coords.latitude, position.coords.longitude);
+      }
+    } catch { /* permission denied or unavailable */ }
+    if (!prompt) return null;
+  }
   try {
-    const Location = require("expo-location") as {
-      requestForegroundPermissionsAsync(): Promise<{ status: string }>;
-      getCurrentPositionAsync(opts?: { accuracy?: number }): Promise<{ coords: { latitude: number; longitude: number } }>;
-    };
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (permission.status !== "granted") return null;
+    const Location = loadLocationModule();
+    if (!Location) return null;
+    const permission = prompt
+      ? await Location.requestForegroundPermissionsAsync()
+      : await Location.getForegroundPermissionsAsync();
+    if (permission?.status !== "granted") return null;
+    try {
+      const last = Location.getLastKnownPositionAsync ? await Location.getLastKnownPositionAsync({ maxAge: 300000 }) : null;
+      const cached = last ? fromCoords(last.coords.latitude, last.coords.longitude) : null;
+      if (cached) return cached;
+    } catch { /* last known is optional */ }
     const position = await Location.getCurrentPositionAsync({});
-    if (!validCoord(position.coords.latitude, position.coords.longitude)) return null;
-    return { label: "Current location", latitude: position.coords.latitude, longitude: position.coords.longitude, source: "gps" };
+    return fromCoords(position?.coords?.latitude, position?.coords?.longitude);
   } catch {
     return null;
   }
@@ -226,7 +257,7 @@ export async function resolveObservingLocation(opts: {
   if (saved) return saved;
   const gps = opts.allowGps === false
     ? null
-    : (opts.gps !== undefined ? opts.gps : await readGpsLocation());
+    : (opts.gps !== undefined ? opts.gps : await readGpsLocation({ prompt: false }));
   if (gps) return gps;
   return readIpLocation(opts.fetchImpl);
 }

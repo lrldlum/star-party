@@ -52,7 +52,7 @@ export function cameraNeedsDarks(model: string | null | undefined): { needs: boo
 }
 
 /** Short line under a join request when that person's camera needs darks and they have uploaded none. */
-export function joinDarksWarning(person: { camera?: string | null; calibration?: { darks?: boolean | null } | null; darks_warning?: string | null }): string | null {
+export function joinDarksWarning(person: { camera?: string | null; calibration?: { known?: boolean; darks?: boolean | null } | null; darks_warning?: string | null }): string | null {
   if (person.darks_warning) return person.darks_warning;
   const camera = person.camera?.trim();
   if (!camera) return null;

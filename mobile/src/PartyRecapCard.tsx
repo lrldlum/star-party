@@ -30,7 +30,7 @@ export function PartyRecapCard({ partyId, closed, targetName, night = false }: P
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const box = useRef<View>(null);
+  const box = useRef<{ scrollIntoView?: (opts: object) => void } | null>(null);
 
   useEffect(() => {
     if (!closed) {
@@ -58,7 +58,7 @@ export function PartyRecapCard({ partyId, closed, targetName, night = false }: P
         if (!stop) setError("");
         if (!stop && Platform.OS === "web") {
           requestAnimationFrame(() => {
-            const node = (box.current as unknown as { scrollIntoView?: (opts: object) => void } | null);
+            const node = box.current;
             node?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
           });
         }
@@ -88,7 +88,7 @@ export function PartyRecapCard({ partyId, closed, targetName, night = false }: P
 
   if (!closed) return null;
   return (
-    <View ref={box} style={[styles.box, { backgroundColor: tone.panel, borderColor: tone.line }]} testID="party-recap-card">
+    <View ref={box as never} style={[styles.box, { backgroundColor: tone.panel, borderColor: tone.line }]} testID="party-recap-card">
       <Text style={[styles.kicker, { color: tone.accent }]}>Party Recap Card</Text>
       <Text style={[styles.muted, { color: tone.muted }]}>The final stack, integration, and contributor credits.</Text>
       {uri ? <Image source={{ uri }} style={styles.image} resizeMode="contain" accessibilityLabel="Party recap card" testID="party-recap-image" /> : null}

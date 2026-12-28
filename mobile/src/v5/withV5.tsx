@@ -9,6 +9,7 @@ import { bg } from "./art";
 import { useNightMode } from "../NightMode";
 import { useAppearance } from "../Appearance";
 import { themedSheet } from "../themedStyles";
+import { TabErrorBoundary } from "../TabErrorBoundary";
 
 export function withV5<P extends object>(C: ComponentType<P>, opts: { art?: keyof typeof bg; top?: boolean } = {}) {
   function V5Frame(props: P) {
@@ -19,7 +20,9 @@ export function withV5<P extends object>(C: ComponentType<P>, opts: { art?: keyo
       <View style={[st.root, { backgroundColor: canvas }]}>
         {resolved === "light" && !night ? null : <ExpoImage source={bg[opts.art ?? "app"]} contentFit="cover" style={[StyleSheet.absoluteFill, { opacity: night ? 0.08 : 0.22 }]} pointerEvents="none" />}
         <View style={[st.body, { paddingLeft: 12, paddingRight: 12, paddingTop: opts.top ? 8 : 0 }]} testID="v5-frame">
-          <C {...props} />
+          <TabErrorBoundary name={C.displayName || C.name || "screen"}>
+            <C {...props} />
+          </TabErrorBoundary>
         </View>
       </View>
     );

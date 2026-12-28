@@ -6,11 +6,13 @@ import { dashboardState, exposureLine, formatChatTime, goalFields, goalLabel, li
 
 const NOW = new Date("2026-12-06T20:00:00Z");
 
-function rig(partial: TelemetryPayload["array"][number]): TelemetryPayload["array"][number] {
+type TelemetryRow = NonNullable<TelemetryPayload["array"]>[number];
+
+function rig(partial: TelemetryRow): TelemetryRow {
   return { member_id: partial.name, name: partial.name, host: false, target: "M42", filter: "L", exposure_s: 60, upload_state: "accepted", upload_progress: null, queued_count: 0, ...partial };
 }
 
-function payload(rows: TelemetryPayload["array"], extra: Partial<TelemetryPayload> = {}): TelemetryPayload {
+function payload(rows: TelemetryRow[], extra: Partial<TelemetryPayload> = {}): TelemetryPayload & { array: TelemetryRow[] } {
   return {
     live: rows.some((row) => row.status !== "offline"),
     party: { name: "Orion", target: "M42", live: true, status: "open" },

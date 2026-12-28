@@ -21,6 +21,7 @@ export type TargetCard = {
   type: string | null;
   size_arcmin: number | null;
   source: "catalog" | "coordinates";
+  constellation?: string | null;
 };
 
 export type PartyMemberInfo = {

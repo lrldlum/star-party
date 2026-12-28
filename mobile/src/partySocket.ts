@@ -5,7 +5,7 @@
 // a dead (4403) room is replaced by the next subscribe (e.g. after re-joining); reconnectNow() skips the backoff when
 // the app comes back to the foreground / the tab becomes visible.
 
-type Listener = { onMessage: (data: any) => void; onOpen?: () => void; onClose?: (code: number | undefined) => void };
+export type Listener = { onMessage: (data: any) => void; onOpen?: () => void; onClose?: (code: number | undefined) => void };
 type Room = { listeners: Set<Listener>; ws: WebSocket | null; retry: any; tries: number; closed: boolean; dead: boolean; deps: SocketDeps };
 
 export type SocketDeps = {

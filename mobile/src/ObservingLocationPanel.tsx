@@ -109,7 +109,7 @@ export function ObservingLocationPanel({
           disabled={busy}
           onPress={async () => {
             setBusy(true);
-            const gps = await readGpsLocation();
+            const gps = await readGpsLocation({ prompt: true });
             setBusy(false);
             if (!gps) { setNote("Location permission was declined or GPS is unavailable."); return; }
             await persist({ ...gps, label: label.trim() || "Current location", source: "profile" });

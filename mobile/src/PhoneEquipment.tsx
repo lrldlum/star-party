@@ -54,21 +54,28 @@ export function PhoneEquipment() {
   const discovering = asiairState.phase === "discovering";
   const pill = online ? "Connected" : discovering ? "Searching…" : "Disconnected";
 
-  function reloadRigs() {
+  function reloadRigs(alive: () => boolean = () => true) {
     api("/api/me/rigs").then((body) => {
+      if (!alive()) return;
       const list = (body?.rigs || []) as Rig[];
       setRigs(list);
       const current = list.find((row) => row.id === rigId) || list.find((row) => row.is_default) || list[0];
       if (current?.id) setRigId(current.id);
     }).catch(() => {});
-    api("/api/me").then((body) => setLights(Number(body?.stats?.sub_count || 0))).catch(() => {});
+    api("/api/me").then((body) => { if (alive()) setLights(Number(body?.stats?.sub_count || 0)); }).catch(() => {});
   }
 
-  useEffect(() => { reloadRigs(); }, []);
+  useEffect(() => {
+    let live = true;
+    reloadRigs(() => live);
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     if (!rigId) return;
-    api(calibrationEndpoint(rigId)).then((body) => setRows(body.selections || [])).catch(() => setRows([]));
+    let live = true;
+    api(calibrationEndpoint(rigId)).then((body) => { if (live) setRows(body.selections || []); }).catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
   }, [rigId]);
 
   const rig = rigs.find((row) => row.id === rigId);

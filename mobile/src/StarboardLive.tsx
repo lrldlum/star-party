@@ -181,7 +181,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       const engine = next.stack?.engine_stack_id;
       if (engine) setStackId(String(engine));
       const codes = (next.stack?.frame_warnings || []).map((item: { code?: string }) => item.code).filter((code: string | undefined): code is string => !!code);
-      setWarningCodes([...new Set(codes)]);
+      setWarningCodes([...new Set(codes)] as string[]);
     } catch { /* telemetry still paints the room */ }
   }, [partyId]);
 
@@ -246,7 +246,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
       if (!rig?.id) { if (live) setSavedKinds([]); return; }
       const saved = await api(calibrationEndpoint(rig.id));
       if (!live) return;
-      const kinds = [...new Set((saved?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      const kinds = [...new Set((saved?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))] as string[];
       setSavedKinds(kinds);
     }).catch(() => { if (live) setSavedKinds([]); });
     return () => { live = false; };
@@ -457,7 +457,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     try {
       const body = await api(`/api/parties/${encodeURIComponent(partyId)}/end`, { method: "POST" });
       partyTicket.current += 1;
-      setParty((current) => partyAfterLifecycle(current, body));
+      setParty((current: typeof party) => partyAfterLifecycle(current, body));
       setConfirmClose(false);
       document.querySelector("details.sb-live-more")?.removeAttribute("open");
       void loadParty();
@@ -475,7 +475,7 @@ export function StarboardLive({ partyId }: { partyId: string }) {
     try {
       const body = await api(`/api/parties/${encodeURIComponent(partyId)}/reopen`, { method: "POST" });
       partyTicket.current += 1;
-      setParty((current) => partyAfterLifecycle(current, body));
+      setParty((current: typeof party) => partyAfterLifecycle(current, body));
       void loadParty();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not reopen the party.");

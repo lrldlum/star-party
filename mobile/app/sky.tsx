@@ -74,23 +74,28 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
   const W = Math.max(240, mapSize.w || Math.round((win.width - 164) * 0.62));
   const H = Math.max(180, mapSize.h || Math.round(win.height - 118));
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (alive: () => boolean = () => true) => {
     if (!partyId) {
-      setError(pending ? "" : "Open a live Star Party to see the sky view.");
+      if (alive()) setError(pending ? "" : "Open a live Star Party to see the sky view.");
       return;
     }
     try {
-      setData(await api(`/api/parties/${encodeURIComponent(partyId)}/sky`));
+      const next = await api(`/api/parties/${encodeURIComponent(partyId)}/sky`);
+      if (!alive()) return;
+      setData(next);
       setError("");
     } catch (e) {
+      if (!alive()) return;
       setError(e instanceof Error ? e.message : "Could not load the sky view.");
     }
   }, [partyId, pending]);
   useEffect(() => {
-    load();
-    if (!partyId) return undefined;
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
+    let live = true;
+    const alive = () => live;
+    void load(alive);
+    if (!partyId) return () => { live = false; };
+    const t = setInterval(() => { void load(alive); }, 5000);
+    return () => { live = false; clearInterval(t); };
   }, [load, partyId]);
 
   const view = useMemo(() => (data ? fitView(data, W, H) : null), [data]);
@@ -168,8 +173,9 @@ function PhoneSky({ party, pending = false }: { party?: string; pending?: boolea
         {surveyUri ? <Image source={{ uri: surveyUri }} style={s.survey} resizeMode="cover" accessibilityIgnoresInvertColors /> : null}
         {view && data?.stars?.map((st, i) => {
           const [x, y] = toScreen(view, st.ra, st.dec);
-          if (x < -5 || y < -5 || x > W + 5 || y > H + 5) return null;
+          if (!Number.isFinite(x) || !Number.isFinite(y) || x < -5 || y < -5 || x > W + 5 || y > H + 5) return null;
           const r = starRadius(st.vmag);
+          if (!Number.isFinite(r) || r <= 0) return null;
           return (
             <View key={i} pointerEvents="none" style={{ position: "absolute", left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: "#e8eef7", opacity: surveyUri ? 0.35 : 0.9 }}>
               {st.name && st.vmag < 5.5 ? <Text style={s.starName} numberOfLines={1}>{st.name}</Text> : null}

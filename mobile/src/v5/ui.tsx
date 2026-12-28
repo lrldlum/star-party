@@ -26,6 +26,8 @@ import { bg as bgArt } from "./art";
 import { icons, type IconName } from "./icons";
 import { themedSheet } from "../themedStyles";
 
+export type { IconName };
+
 export function Icon({ name, size = 20, color = colors.ink2, style }: { name: IconName; size?: number; color?: string; style?: StyleProp<ImageStyle> }) {
   return <Image source={icons[name]} style={[{ width: size, height: size, tintColor: color }, style]} resizeMode="contain" accessibilityIgnoresInvertColors />;
 }

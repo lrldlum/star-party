@@ -81,6 +81,7 @@ import { LIVE_CANVAS, statusBarStyle } from "../../src/appearancePref";
 import { phoneHudPad } from "../../src/phoneRail";
 import { usePhoneInsets } from "../../src/PhoneTabBar";
 import { loadLiveForecast } from "../../src/skyForecast";
+import { TabErrorBoundary } from "../../src/TabErrorBoundary";
 
 const POLL_MS = 3000;
 
@@ -105,7 +106,7 @@ export default function PartyRoom() {
     const live = <StarboardLive partyId={String(params.id || "")} />;
     return <><Stack.Screen options={{ headerShown: false }} />{isDesktopHostShell() ? <DesktopContentFrame>{live}</DesktopContentFrame> : live}</>;
   }
-  return phoneRoom ?? <PhonePartyRoom />;
+  return <TabErrorBoundary name="Live">{phoneRoom ?? <PhonePartyRoom />}</TabErrorBoundary>;
 }
 
 function PhonePartyRoom() {
@@ -514,7 +515,7 @@ function PhonePartyRoom() {
     let live = true;
     api(calibrationEndpoint(activeRig)).then((body) => {
       if (!live) return;
-      const kinds = [...new Set((body?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))];
+      const kinds = [...new Set((body?.selections ?? []).map((row: { kind?: string }) => row.kind).filter((kind: string | undefined): kind is string => !!kind))] as string[];
       setSavedKinds(kinds);
     }).catch(() => { if (live) setSavedKinds([]); });
     return () => { live = false; };
@@ -877,7 +878,7 @@ function PhonePartyRoom() {
                         <View key={rig.id} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 20 }}>
                           <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: rig.status === "offline" ? colors.ink3 : "#22C55E" }} />
                           <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 12, flex: 1 }} numberOfLines={1}>{rig.name}</Text>
-                          <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{rig.accepted}</Text>
+                          <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{String(rig.accepted ?? 0)}</Text>
                         </View>
                       ))}
                     </>
@@ -1060,7 +1061,7 @@ function PhonePartyRoom() {
                                 <RigAvatar name={r.name} photo={(r as any).photo} blurhash={(r as any).blurhash} size={36} />
                                 <View>
                                   <Text style={[styles.rigName, on && { color: colors.acc }]}>{r.name}</Text>
-                                  <Text style={styles.rigSub}>{r.camera.model}{r.telescope.model ? ` · ${r.telescope.model}` : ""}</Text>
+                                  <Text style={styles.rigSub}>{r.camera?.model || "Camera"}{r.telescope?.model ? ` · ${r.telescope.model}` : ""}</Text>
                                 </View>
                               </Pressable>
                             );

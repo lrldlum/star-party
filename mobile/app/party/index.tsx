@@ -27,10 +27,11 @@ import { ErrorRow, Field, GhostButton, GlassCard, Icon, PrimaryButton, useScreen
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 import { themedSheet } from "../../src/themedStyles";
+import { TabErrorBoundary } from "../../src/TabErrorBoundary";
 
 export default function PartyList() {
   if (isDesktopHostShell()) return <StarboardParties />;
-  return <PhonePartyList />;
+  return <TabErrorBoundary name="Parties"><PhonePartyList /></TabErrorBoundary>;
 }
 
 function PhonePartyList() {
@@ -52,30 +53,41 @@ function PhonePartyList() {
   const [nameTouched, setNameTouched] = useState(false);
   const [readiness, setReadiness] = useState<HostReadiness | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (alive: () => boolean = () => true) => {
     const token = await getToken();
+    if (!alive()) return;
     setSignedIn(!!token);
     try {
       if (!token) {
         setParties([]);
         setHistory([]);
-        setOpenParties(await listOpenParties());
+        const open = await listOpenParties();
+        if (!alive()) return;
+        setOpenParties(open);
       } else {
         const [mine, joinable, past] = await Promise.all([
           listMyParties(),
           listJoinable().catch(() => [] as PartySummary[]),
           api("/api/parties?status=history").then((body) => (body.parties || []) as PartySummary[]).catch(() => [] as PartySummary[]),
         ]);
+        if (!alive()) return;
         setParties(mine);
         setOpenParties(joinable);
         setHistory(past);
       }
       setError("");
     } catch (err) {
+      if (!alive()) return;
       setError(err instanceof Error ? err.message : "Could not load parties.");
     }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]));
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    const alive = () => live;
+    void load(alive);
+    const t = setInterval(() => { void load(alive); }, 10000);
+    return () => { live = false; clearInterval(t); };
+  }, [load]));
 
   async function openCreate() {
     if (!signedIn) { router.push("/login"); return; }

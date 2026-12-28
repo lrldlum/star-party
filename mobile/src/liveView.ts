@@ -60,7 +60,7 @@ export function timelineBadges(
   // even after those picks are applied, so the Timeline must accept the same kind list.
   const kinds = Array.isArray(calibration)
     ? [...calibration]
-    : (["flat", "darkflat", "dark", "bias"] as const).filter((kind) => !!calibration?.[kind]);
+    : (["flat", "darkflat", "dark", "bias"] as const).filter((kind) => !!(calibration as { flat?: boolean; dark?: boolean; bias?: boolean; darkflat?: boolean } | null | undefined)?.[kind]);
   return savedPickBadges(kinds).map((badge) => badge.label);
 }
 

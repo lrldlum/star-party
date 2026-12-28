@@ -21,8 +21,9 @@ function loadBlur(): null | ((props: { intensity?: number; tint?: string; style?
 }
 
 /** Frosted translucent fill. BlurView on iOS when expo-blur is installed; Android uses the translucent fallback. */
-export function Frost({ children, style, intensity = 40, testID, tone = "tab" }: {
+export function Frost({ children, style, intensity = 40, testID, tone = "tab", pointerEvents }: {
   children?: ReactNode; style?: StyleProp<ViewStyle>; intensity?: number; testID?: string; tone?: "tab" | "hud" | "sheet";
+  pointerEvents?: "auto" | "none" | "box-none" | "box-only";
 }) {
   const { resolved } = useAppearance();
   const fill = tone === "hud" ? phone.hud : tone === "sheet" ? phone.sheet : phone.frost;
@@ -30,7 +31,7 @@ export function Frost({ children, style, intensity = 40, testID, tone = "tab" }:
   const BlurView = Platform.OS === "ios" ? loadBlur() : null;
   if (BlurView) {
     return (
-      <View style={[{ overflow: "hidden" }, style]} testID={testID}>
+      <View style={[{ overflow: "hidden" }, style]} testID={testID} pointerEvents={pointerEvents}>
         <BlurView intensity={intensity} tint={tint} style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} />
         {children}
       </View>
@@ -41,7 +42,7 @@ export function Frost({ children, style, intensity = 40, testID, tone = "tab" }:
     : resolved === "night"
       ? "#000000"
       : "rgba(24,26,31,0.86)";
-  return <View style={[{ backgroundColor: Platform.OS === "android" ? androidFill : fill, overflow: "hidden" }, style]} testID={testID}>{children}</View>;
+  return <View style={[{ backgroundColor: Platform.OS === "android" ? androidFill : fill, overflow: "hidden" }, style]} testID={testID} pointerEvents={pointerEvents}>{children}</View>;
 }
 
 export function Hairline({ style }: { style?: StyleProp<ViewStyle> }) {
