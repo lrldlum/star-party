@@ -4,6 +4,7 @@
 // Native waits for the fonts (max 2.5 s, never on an error) so there is no flash; web never blocks on them.
 import { useFonts } from "expo-font";
 import { Stack, usePathname } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -29,6 +30,9 @@ import { applyPhoneAppearance } from "../src/phoneTokens";
 import { applyResolvedPalette } from "../src/theme";
 import { registerPushNotifications } from "../src/pushNotifications";
 import { lockLandscape } from "../src/landscapeLock";
+import { SplashIntroOverlay } from "../src/SplashIntroOverlay";
+
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const INTER_FONTS = {
   "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
@@ -88,7 +92,10 @@ export default function RootLayout() {
     <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <NightModeProvider>
       <AppearanceProvider>
-        <ThemedApp />
+        <View style={{ flex: 1, height: "100%", minHeight: 0 }}>
+          <ThemedApp />
+          <SplashIntroOverlay />
+        </View>
       </AppearanceProvider>
     </NightModeProvider>
     </SafeAreaProvider>

@@ -55,7 +55,7 @@ const CANVAS_FILES = new Set([
   "LiveAnnotationsOverlay.tsx", "PhonePartyCard.tsx", "EpicHomeLogin.tsx", "PartyCard.tsx",
   "sky.tsx", "masters.tsx", "master.tsx", "fields.tsx", "library.tsx",
   "sky-checker.tsx", "NightMode.tsx", "WalkupQrNative.tsx", "PartyRecapCard.tsx",
-  "PartyLifecycle.tsx", "NightEmergenceExport.tsx",
+  "PartyLifecycle.tsx", "NightEmergenceExport.tsx", "SplashIntroOverlay.tsx",
 ]);
 
 test("Light Mode palette meets WCAG AA contrast on white and grouped surfaces", () => {

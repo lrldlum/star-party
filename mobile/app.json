@@ -6,6 +6,11 @@
     "version": "1.0.3.4",
     "orientation": "landscape",
     "icon": "./assets/icon.png",
+    "assetBundlePatterns": ["**/*"],
+    "splash": {
+      "backgroundColor": "#000000",
+      "resizeMode": "cover"
+    },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
@@ -93,6 +98,14 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-image",
+      "expo-video",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "resizeMode": "cover"
+        }
+      ],
       [
         "expo-location",
         {
