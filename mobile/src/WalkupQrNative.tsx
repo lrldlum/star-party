@@ -3,6 +3,7 @@ import { qrModules } from "./qrSvg";
 import { WALKUP_QR_COPY, WALKUP_QR_FULLSCREEN, WALKUP_QR_HINT, WALKUP_QR_LABEL, WALKUP_QR_ROTATE } from "./walkupQr";
 import { colors, font } from "./theme";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 export function WalkupQrNative({
   open, url, targetName, night, revoked, fullscreen, onClose, onCopy, onRotate, onToggleFullscreen,
@@ -27,7 +28,7 @@ export function WalkupQrNative({
   const ink = night ? "#5a0000" : "#000000";
   const paper = night ? "#fff5f5" : "#ffffff";
   return (
-    <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={open} animationType="slide" transparent onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <View style={[styles.layer, fullscreen && styles.full]} testID="walkup-qr-modal">
         <View style={[styles.card, night && styles.night, fullscreen && styles.fullCard]} testID="walkup-qr-card">
           <ScrollView contentContainerStyle={{ gap: 10, alignItems: "center" }}>

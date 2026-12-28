@@ -12,6 +12,7 @@ import { phone } from "./phoneTokens";
 import { themedSheet } from "./themedStyles";
 import { AppearanceToggle } from "./Appearance";
 import { OpticalTrain, type TrainSlot } from "./OpticalTrain";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 type Rig = {
   id: number;
@@ -196,7 +197,7 @@ export function PhoneEquipment() {
       {asiairState.error ? <Text style={styles.error}>{asiairState.error}</Text> : null}
       {gear.setup_prompt ? <Text style={styles.hint} testID="equipment-setup-prompt" numberOfLines={1}>{gear.setup_prompt}</Text> : null}
 
-      <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
+      <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={styles.scrim} onPress={() => setPickerOpen(false)}>
           <View style={styles.sheet}>
             {rigs.map((row) => (
@@ -211,7 +212,7 @@ export function PhoneEquipment() {
         </Pressable>
       </Modal>
 
-      <Modal visible={!!calKind} transparent animationType="fade" onRequestClose={() => setCalKind(null)}>
+      <Modal visible={!!calKind} transparent animationType="fade" onRequestClose={() => setCalKind(null)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <View style={styles.scrim}>
           <View style={styles.calSheet}>
             <Text style={styles.heading}>{CAL_CARDS.find((item) => item.key === calKind)?.title || "Calibration"}</Text>

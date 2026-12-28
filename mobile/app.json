@@ -29,6 +29,8 @@
           "_smb._tcp"
         ],
         "NSLocationWhenInUseUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
+        "NSLocationAlwaysUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
         "NSHumanReadableCopyright": "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.",
         "ITSAppUsesNonExemptEncryption": false
       },

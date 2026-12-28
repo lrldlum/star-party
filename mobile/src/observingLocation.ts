@@ -159,23 +159,67 @@ export function pickObservingLocation(input: {
 export async function searchPlaces(query: string, fetchImpl: typeof fetch = fetch): Promise<GeocodeHit[]> {
   const name = query.trim();
   if (!name) return [];
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=5&language=en&format=json`;
-  const response = await fetchImpl(url);
-  if (!response.ok) return [];
-  const body = await response.json() as { results?: Array<{ name?: string; admin1?: string; country?: string; latitude?: number; longitude?: number }> };
-  return (body.results || []).flatMap((row) => {
-    if (!validCoord(row.latitude, row.longitude)) return [];
-    const label = [row.name, row.admin1, row.country].filter(Boolean).join(", ");
-    return [{ label: label || name, latitude: Number(row.latitude), longitude: Number(row.longitude) }];
-  });
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=5&language=en&format=json`;
+    const response = await fetchImpl(url);
+    if (!response.ok) return [];
+    const body = await response.json() as { results?: Array<{ name?: string; admin1?: string; country?: string; latitude?: number; longitude?: number }> };
+    return (body?.results || []).flatMap((row) => {
+      if (!validCoord(row?.latitude, row?.longitude)) return [];
+      const label = [row.name, row.admin1, row.country].filter(Boolean).join(", ");
+      return [{ label: label || name, latitude: Number(row.latitude), longitude: Number(row.longitude) }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function formatCoordLabel(latitude: number, longitude: number): string {
+  const latHemi = latitude >= 0 ? "N" : "S";
+  const lonHemi = longitude >= 0 ? "E" : "W";
+  return `${Math.abs(latitude).toFixed(2)}° ${latHemi}, ${Math.abs(longitude).toFixed(2)}° ${lonHemi}`;
+}
+
+export async function reverseGeocodeLabel(latitude: number, longitude: number, fetchImpl: typeof fetch = fetch): Promise<string> {
+  try {
+    const Location = loadLocationModule() as (LocationModule & {
+      reverseGeocodeAsync?(coords: { latitude: number; longitude: number }): Promise<Array<{ city?: string | null; region?: string | null; name?: string | null; subregion?: string | null }>>;
+    }) | null;
+    if (Location?.reverseGeocodeAsync) {
+      const rows = await Location.reverseGeocodeAsync({ latitude, longitude });
+      const row = rows?.[0];
+      const label = [row?.city || row?.name, row?.region || row?.subregion].filter((part) => typeof part === "string" && part.trim()).join(", ");
+      if (label) return label;
+    }
+  } catch { /* native reverse geocode is optional */ }
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(`${latitude.toFixed(2)},${longitude.toFixed(2)}`)}&count=1&language=en&format=json`;
+    const response = await fetchImpl(url);
+    if (response.ok) {
+      const body = await response.json() as { results?: Array<{ name?: string; admin1?: string }> };
+      const row = body?.results?.[0];
+      const label = [row?.name, row?.admin1].filter(Boolean).join(", ");
+      if (label) return label;
+    }
+  } catch { /* keep the coordinate label */ }
+  return formatCoordLabel(latitude, longitude);
 }
 
 type LocationModule = {
+  Accuracy?: { Balanced?: number; Low?: number };
   requestForegroundPermissionsAsync(): Promise<{ status: string }>;
   getForegroundPermissionsAsync(): Promise<{ status: string }>;
   getCurrentPositionAsync(opts?: { accuracy?: number }): Promise<{ coords: { latitude: number; longitude: number } }>;
   getLastKnownPositionAsync?(opts?: { maxAge?: number }): Promise<{ coords: { latitude: number; longitude: number } } | null>;
+  reverseGeocodeAsync?(coords: { latitude: number; longitude: number }): Promise<Array<{ city?: string | null; region?: string | null; name?: string | null; subregion?: string | null }>>;
 };
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Location timed out.")), ms);
+    promise.then((value) => { clearTimeout(timer); resolve(value); }, (err) => { clearTimeout(timer); reject(err); });
+  });
+}
 
 function loadLocationModule(): LocationModule | null {
   try {
@@ -212,16 +256,23 @@ export async function readGpsLocation(opts: { prompt?: boolean } = {}): Promise<
     const Location = loadLocationModule();
     if (!Location) return null;
     const permission = prompt
-      ? await Location.requestForegroundPermissionsAsync()
+      ? await withTimeout(Location.requestForegroundPermissionsAsync(), 20000)
       : await Location.getForegroundPermissionsAsync();
     if (permission?.status !== "granted") return null;
+    const accuracy = Location.Accuracy?.Balanced ?? Location.Accuracy?.Low ?? 3;
     try {
       const last = Location.getLastKnownPositionAsync ? await Location.getLastKnownPositionAsync({ maxAge: 300000 }) : null;
-      const cached = last ? fromCoords(last.coords.latitude, last.coords.longitude) : null;
-      if (cached) return cached;
+      const cached = last ? fromCoords(last.coords?.latitude, last.coords?.longitude) : null;
+      if (cached) {
+        cached.label = await reverseGeocodeLabel(cached.latitude, cached.longitude);
+        return cached;
+      }
     } catch { /* last known is optional */ }
-    const position = await Location.getCurrentPositionAsync({});
-    return fromCoords(position?.coords?.latitude, position?.coords?.longitude);
+    const position = await withTimeout(Location.getCurrentPositionAsync({ accuracy }), 12000);
+    const next = fromCoords(position?.coords?.latitude, position?.coords?.longitude);
+    if (!next) return null;
+    next.label = await reverseGeocodeLabel(next.latitude, next.longitude);
+    return next;
   } catch {
     return null;
   }
@@ -263,10 +314,13 @@ export async function resolveObservingLocation(opts: {
 }
 
 export async function saveObservingLocation(location: ObservingLocation): Promise<ObservingLocation> {
+  if (!validCoord(location?.latitude, location?.longitude)) {
+    throw new Error("Enter a valid latitude and longitude.");
+  }
   const saved: ObservingLocation = {
     label: String(location.label || "Saved site").trim() || "Saved site",
-    latitude: location.latitude,
-    longitude: location.longitude,
+    latitude: Number(location.latitude),
+    longitude: Number(location.longitude),
     source: "profile",
   };
   writeLocalLocation(saved);

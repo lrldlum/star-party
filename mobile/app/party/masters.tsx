@@ -21,6 +21,7 @@ import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
 import { themedSheet } from "../../src/themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 
 type Payload = { group: GroupInfo; members: MemberRow[]; exclude_members: string[] };
 const time = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
@@ -256,7 +257,7 @@ export default function PartyMasters() {
         </Pressable>
       </View>
 
-      <Modal visible={!!confirm} transparent animationType="slide" onRequestClose={() => setConfirm(null)}>
+      <Modal visible={!!confirm} transparent animationType="slide" onRequestClose={() => setConfirm(null)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={st.scrim} onPress={() => setConfirm(null)} />
         {confirm ? (() => {
           const e = excludeLines(confirm, group as GroupInfo);

@@ -28,6 +28,7 @@ import { useAppearance } from "./Appearance";
 import { bg } from "./v5/art";
 import { Icon } from "./v5/ui";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 const FEED_MASK = "linear-gradient(to bottom, transparent 0px, black 16px)";
 
@@ -396,7 +397,7 @@ export function PartyChat({
       ) : (
         <Text style={[s.closed, { paddingBottom: 10 + bottomPad }]}>Chat is closed for you here.</Text>
       )}
-      <Modal visible={!!sheetFor} transparent animationType="fade" onRequestClose={() => setSheetFor(null)} supportedOrientations={["portrait", "landscape"]}>
+      <Modal visible={!!sheetFor} transparent animationType="fade" onRequestClose={() => setSheetFor(null)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={s.sheetBackdrop} onPress={() => setSheetFor(null)} testID="chat-actions-backdrop">
           {sheetFor ? (
             <View style={s.sheet} testID="chat-actions">

@@ -82,6 +82,7 @@ import { phoneHudPad } from "../../src/phoneRail";
 import { usePhoneInsets } from "../../src/PhoneTabBar";
 import { loadLiveForecast } from "../../src/skyForecast";
 import { TabErrorBoundary } from "../../src/TabErrorBoundary";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 
 const POLL_MS = 3000;
 
@@ -963,7 +964,7 @@ function PhonePartyRoom() {
       <CalibrationSheet visible={calOpen} onClose={() => setCalOpen(false)} stackId={engineId} found={foundCal} onStart={startCalibration}
         rig={myRig ? { name: myRig.name ?? "My rig", line: [myRig.camera, myRig.telescope].filter(Boolean).join(" · "), photo: myRig.photo } : null} />
 
-      <Modal visible={toolsOpen} animationType="slide" transparent onRequestClose={() => setToolsOpen(false)} supportedOrientations={["portrait", "landscape"]}>
+      <Modal visible={toolsOpen} animationType="slide" transparent onRequestClose={() => setToolsOpen(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <View style={styles.sheetBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setToolsOpen(false)} testID="party-tools-scrim" />
           <View style={[styles.sheet, { maxHeight: sheetMaxH }, layout.isLandscape && { maxWidth: 520, alignSelf: "center", width: "100%" }]} testID="party-tools-sheet">

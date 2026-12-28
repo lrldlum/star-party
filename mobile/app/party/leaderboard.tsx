@@ -12,6 +12,7 @@ import { AppearanceToggle } from "../../src/Appearance";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
 import { themedSheet } from "../../src/themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 
 function Bar({ r, width = "100%" as any }: { r: BoardRow; width?: any }) {
   const segs = tierSegments(r);
@@ -114,7 +115,7 @@ export default function Leaderboard() {
         <Text style={st.foot} testID="lb-foot">{hours ? "Same rule every night: minutes × stars, added up." : board ? boardFoot(board) : ""}</Text>
       </ScrollView>
 
-      <Modal visible={how} transparent animationType="slide" onRequestClose={() => setHow(false)}>
+      <Modal visible={how} transparent animationType="slide" onRequestClose={() => setHow(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={st.scrim} onPress={() => setHow(false)} />
         <View style={[st.sheet, { paddingBottom: bpad }]} testID="lb-explainer">
           <View style={st.grab} />

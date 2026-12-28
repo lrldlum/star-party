@@ -17,6 +17,7 @@ import { useEcosystemLabels } from "../../src/useEcosystem";
 import { loadLiveForecast, type LiveForecast } from "../../src/skyForecast";
 import { ObservingLocationPanel } from "../../src/ObservingLocationPanel";
 import { displayLocationLabel, hydrateLocalLocation, savedObservingLocation } from "../../src/observingLocation";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 
 type Forecast = {
   cloud: string;
@@ -222,7 +223,7 @@ function Tonight() {
           )}
         </View>
       </View>
-      <Modal visible={locationOpen} transparent animationType="fade" onRequestClose={() => setLocationOpen(false)}>
+      <Modal visible={locationOpen} transparent animationType="fade" onRequestClose={() => setLocationOpen(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={styles.scrim} onPress={() => setLocationOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
             <ObservingLocationPanel

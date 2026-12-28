@@ -10,6 +10,7 @@ import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 import { Icon, PrimaryButton, useBottomPad } from "./v5/ui";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 export type CalSource = "asiair" | "files" | "watch";
 export type CalStart = { kind: CalKind; source: CalSource; applyTo: ApplyTo; frames: number; matches: number };
@@ -50,7 +51,7 @@ export function CalibrationSheet({ visible, onClose, stackId, rig, found, onStar
   ) : null;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <Pressable style={st.scrim} onPress={onClose} />
       <View style={[st.sheet, { paddingBottom: bpad }]} testID={testID}>
         <View style={st.grab} />

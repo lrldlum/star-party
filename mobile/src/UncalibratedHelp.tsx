@@ -1,6 +1,7 @@
 import { Modal, Pressable, Text, View } from "react-native";
 import { ADD_CALIBRATION_FRAMES, UNCALIBRATED_BADGE, UNCALIBRATED_EXPLAIN } from "./uncalibratedCopy";
 import { colors, font } from "./theme";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 export function UncalibratedBadge({ onPress, testID = "uncalibrated-badge" }: { onPress: () => void; testID?: string }) {
   return (
@@ -24,7 +25,7 @@ export function UncalibratedHelp({
   onAdd: () => void;
 }) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <Pressable style={{ flex: 1, backgroundColor: colors.backdrop, justifyContent: "center", padding: 24 }} onPress={onClose}>
         <Pressable
           testID="uncalibrated-help"

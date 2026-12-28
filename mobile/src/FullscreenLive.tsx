@@ -14,6 +14,7 @@ import { ProgressiveTileLayer } from "./ProgressiveTileLayer";
 import { shouldLoadTiles, type TileMeta } from "./progressiveTiles";
 import { useProgressivePreview } from "./useProgressivePreview";
 import { LiveAnnotationsOverlay, LiveAnnotationsToggle, useLiveLabels } from "./LiveAnnotationsOverlay";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 type Props = { visible: boolean; onClose: () => void; uri: string | null; fullUri: string | null; title: string; subs: number; fullCurrent?: boolean; tileMeta?: TileMeta | null; server?: string; stackId?: string | null };
 
@@ -92,7 +93,7 @@ export function FullscreenLive({ visible, onClose, uri, fullUri, title, subs, fu
     pixelRatio: PixelRatio.get(),
   });
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <View style={{ flex: 1, backgroundColor: "#000000", zIndex: night && inspectColor ? 2147483646 : undefined }} {...responder.panHandlers} testID="fullscreen-live">
         <StatusBar style="light" />
         <View style={{ position: "absolute", top: ins.top + 8, right: 12, zIndex: 4, flexDirection: "row", gap: 8, alignItems: "center" }}>
