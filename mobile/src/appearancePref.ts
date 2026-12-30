@@ -1,10 +1,10 @@
-// Light / Dark / System appearance. Default is System (tracks OS). Red Night Mode
-// always wins. Live astrophotography canvases stay #03060a even in Light Mode.
+// Light / Dark / System appearance. Default is System (tracks OS).
+// Mobile uses Light and Dark only. Live astrophotography canvases stay true-black even in Light Mode.
 
 import { memoryStore, type PrefStore, webStore } from "./nightTheme";
 
 export const APPEARANCE_KEY = "sp-appearance";
-export const LIVE_CANVAS = "#03060a";
+export const LIVE_CANVAS = "#000000";
 export const ARTWORK_BADGE = "rgba(15,18,24,.68)";
 
 export type AppearancePref = "system" | "light" | "dark";
@@ -30,13 +30,12 @@ export function systemSchemeFromMedia(matchesLight: boolean | null | undefined):
   return matchesLight ? "light" : "dark";
 }
 
-/** Night Mode overrides Light and Dark. System follows the OS scheme. Unknown OS scheme stays dark. */
+/** System follows the OS scheme. Unknown OS scheme stays dark. Mobile ignores Red Night Mode. */
 export function resolveAppearance(
   pref: AppearancePref,
   systemScheme: ColorScheme | null | undefined,
-  night: boolean,
+  _night = false,
 ): ResolvedAppearance {
-  if (night) return "night";
   if (pref === "light") return "light";
   if (pref === "dark") return "dark";
   return systemScheme === "light" ? "light" : "dark";
@@ -51,17 +50,79 @@ export function liveCanvasColor(_resolved?: ResolvedAppearance): string {
 }
 
 export function statusBarStyle(resolved: ResolvedAppearance, liveCanvas: boolean): "light" | "dark" {
-  if (resolved === "night" || liveCanvas) return "light";
-  return resolved === "light" ? "dark" : "light";
+  if (liveCanvas || resolved !== "light") return "light";
+  return "dark";
 }
 
+/** True-black fullscreen viewers only. Live Party chrome follows Light / Dark. */
 export function isLiveCanvasPath(path: string | null | undefined): boolean {
   const p = path || "";
-  if (/^\/party\/(?!create|host|join|vote|settings|leaderboard|score)[^/]+$/.test(p)) return true;
-  if (p === "/master" || p.startsWith("/master?")) return true;
-  if (p === "/party/masters" || p.startsWith("/party/masters")) return true;
-  if (p === "/party/compare" || p.startsWith("/party/compare")) return true;
+  if (p === "/master" || p.startsWith("/master?")) return false;
+  if (p === "/party/compare" || p.startsWith("/party/compare")) return false;
+  if (p.includes("theater") || p.includes("fullscreen")) return true;
   return false;
+}
+
+export type ChromeColors = {
+  background: string;
+  ink: string;
+  muted: string;
+  line: string;
+  tabBar: string;
+  tabActive: string;
+  tabInactive: string;
+  tabActiveFill: string;
+  tabActiveInk: string;
+  statusBar: string;
+};
+
+/** Header, tab bar, and StatusBar colors derived from the resolved appearance. */
+export function chromeColors(resolved: ResolvedAppearance): ChromeColors {
+  if (resolved === "night") {
+    return {
+      background: "#000000",
+      ink: "#FF0000",
+      muted: "#C40000",
+      line: "#5A0000",
+      tabBar: "#000000",
+      tabActive: "#FF0000",
+      tabInactive: "#FF4D4D",
+      tabActiveFill: "rgba(255,0,0,.18)",
+      tabActiveInk: "#FF0000",
+      statusBar: "#000000",
+    };
+  }
+  if (resolved === "light") {
+    return {
+      background: "#FFFFFF",
+      ink: "#1D1D1F",
+      muted: "#3A3A3C",
+      line: "rgba(0,0,0,.12)",
+      tabBar: "#F5F7FA",
+      tabActive: "#0F766E",
+      tabInactive: "#1D1D1F",
+      tabActiveFill: "#ccf0f2",
+      tabActiveInk: "#0F766E",
+      statusBar: "#FFFFFF",
+    };
+  }
+  return {
+    background: "#090D14",
+    ink: "#FFFFFF",
+    muted: "#C5CDD8",
+    line: "rgba(255,255,255,0.12)",
+    tabBar: "#0E1520",
+    tabActive: "#22D3EE",
+    tabInactive: "#E5E7EB",
+    tabActiveFill: "#134e5e",
+    tabActiveInk: "#FFFFFF",
+    statusBar: "#090D14",
+  };
+}
+
+export function statusBarBackground(resolved: ResolvedAppearance, liveCanvas: boolean): string {
+  if (liveCanvas) return "#000000";
+  return chromeColors(resolved).statusBar;
 }
 
 export type AppearanceRoot = {

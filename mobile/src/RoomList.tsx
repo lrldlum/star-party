@@ -82,16 +82,16 @@ export function RoomList({ members, partyId, meId, limit = 5, testID = "room-lis
 }
 
 const st = themedSheet(() => ({
-  label: { color: "#C5D0DE", fontFamily: font.b, fontSize: 12, letterSpacing: 1.15, marginBottom: 6 },
+  label: { color: colors.ink2, fontFamily: font.b, fontSize: 12, letterSpacing: 1.15, marginBottom: 6 },
   box: { borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.glass2, overflow: "hidden" },
   row: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 56, borderBottomWidth: 1, borderBottomColor: colors.line },
   name: { color: colors.ink, fontFamily: font.b, fontSize: 15, flexShrink: 1, minWidth: 48 },
   gear: { color: colors.ink2, fontFamily: font.r, fontSize: 13 },
   sky: { color: colors.ink2, fontFamily: font.m, fontSize: 11, flexShrink: 0 },
   tag: { fontFamily: font.b, fontSize: 12, letterSpacing: 0.8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5, borderWidth: 1, overflow: "hidden", flexShrink: 0 },
-  host: { color: "#F2F6FC", borderColor: "rgba(34,211,216,0.7)" },
-  cohost: { color: "#F2A65E", borderColor: "rgba(242,166,94,0.8)" },
-  you: { color: "#9BE7C4", borderColor: "rgba(155,231,196,0.7)" },
+  host: { color: colors.ink, borderColor: "rgba(34,211,216,0.7)" },
+  cohost: { color: colors.pri, borderColor: "rgba(242,166,94,0.8)" },
+  you: { color: colors.acc, borderColor: "rgba(155,231,196,0.7)" },
   roleBtn: { color: colors.acc, fontFamily: font.b, fontSize: 12 },
   roleHit: { minHeight: 32, justifyContent: "center", paddingLeft: 44, paddingTop: 4 },
   badge: { fontFamily: font.b, fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, overflow: "hidden" },

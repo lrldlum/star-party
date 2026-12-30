@@ -15,6 +15,9 @@ import { StarboardLibrary } from "../src/StarboardLibrary";
 import { NightEmergenceExport } from "../src/NightEmergenceExport";
 import { phone, phoneType } from "../src/phoneTokens";
 import { cardArt, cardArtKey } from "../src/v5/art";
+import { themedSheet } from "../src/themedStyles";
+import { AppearanceToggle } from "../src/Appearance";
+import { TabErrorBoundary } from "../src/TabErrorBoundary";
 
 type Lib = Awaited<ReturnType<typeof getLibrary>>;
 
@@ -58,7 +61,10 @@ function PhoneLibrary() {
   return (
     <View style={st.screen} testID="phone-library">
     <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 20, paddingBottom: 28 }}>
-      <Text style={st.title} accessibilityRole="header">Library</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={st.title} accessibilityRole="header">Library</Text>
+        <AppearanceToggle compact />
+      </View>
       <Text style={st.body}>Finished stacks and master frames from your sessions.</Text>
       <View style={st.seg} accessibilityRole="tablist">
         {(["stacks", "masters"] as const).map((t) => (
@@ -186,14 +192,14 @@ function LibraryCard({
   );
 }
 
-const st = StyleSheet.create({
+const st = themedSheet(() => ({
   screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   title: { color: phone.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", marginBottom: 6 },
   section: { color: phone.ink, ...phoneType.section, fontFamily: font.b },
   body: { color: phone.body, ...phoneType.body, fontFamily: font.r },
-  seg: { flexDirection: "row", backgroundColor: "rgba(255,255,255,0.06)", borderRadius: 10, padding: 3, marginTop: 12, marginBottom: 14 },
+  seg: { flexDirection: "row", backgroundColor: phone.selected, borderRadius: 10, padding: 3, marginTop: 12, marginBottom: 14 },
   segBtn: { flex: 1, minHeight: 32, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: "rgba(255,255,255,0.12)" },
+  segOn: { backgroundColor: phone.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: phone.line },
   segText: { color: phone.muted, fontFamily: font.b, fontSize: 13 },
   segTextOn: { color: phone.ink },
   empty: { paddingVertical: 16, gap: 8, marginTop: 8 },
@@ -205,11 +211,16 @@ const st = StyleSheet.create({
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 },
   primary: { height: 28, minWidth: 64, paddingHorizontal: 12, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
   primaryText: { color: phone.amberInk, fontFamily: font.b, fontSize: 13 },
-  secondary: { height: 26, minWidth: 52, paddingHorizontal: 10, borderRadius: 13, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  secondary: { height: 26, minWidth: 52, paddingHorizontal: 10, borderRadius: 13, backgroundColor: phone.selected, alignItems: "center", justifyContent: "center" },
   secondaryText: { color: phone.ink, fontFamily: font.sb, fontSize: 12 },
   err: { fontFamily: font.r, color: phone.live, marginTop: 8, fontSize: 15 },
-});
+}));
 
 export default function LibraryScreen() {
-  return isDesktopHostShell() ? <StarboardLibrary /> : <PhoneLibrary />;
+  if (isDesktopHostShell()) return <StarboardLibrary />;
+  return (
+    <TabErrorBoundary name="Library">
+      <PhoneLibrary />
+    </TabErrorBoundary>
+  );
 }

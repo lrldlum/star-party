@@ -13,6 +13,7 @@ import { multipartFields } from "./asiair/uploadQueue";
 import { CALIBRATION_KINDS, key, type Selection, calibrationEndpoint } from "./calibrationSelection";
 export { CALIBRATION_KINDS, type Selection, calibrationEndpoint, manualKindsForRig } from "./calibrationSelection";
 const labels = { flat: "Flats", dark: "Darks", bias: "Bias", darkflat: "Dark flats" };
+const NO_LIGHTS: RemoteSub[] = [];
 const maxBytes = 512 * 1024 * 1024;
 type Source = Selection["source"];
 type NativeFrame = { id: string; name: string; size: number };
@@ -34,8 +35,8 @@ function Choice({ title, active, onPress, disabled = false, checkbox = false, pr
     accessibilityRole={checkbox ? "checkbox" : "button"} aria-checked={checkbox ? !!active : undefined}
     accessibilityState={checkbox ? { checked: active, disabled } : { selected: active, disabled }}
     disabled={disabled} onPress={onPress} style={[styles.ghost, { marginTop: 0, alignItems: "flex-start", minHeight: 44, minWidth: 44, justifyContent: "center" },
-      active && { borderColor: "#21dce8" }, primary && { backgroundColor: "#21dce8" }, disabled && { opacity: 0.5 }]}>
-    <Text style={[styles.ghostText, active && { color: "#21dce8" }, primary && { color: colors.amberInk, fontWeight: "700" }]}>{checkbox && (active ? "☑︎  " : "☐  ")}{title}</Text>
+      active && { borderColor: colors.acc }, primary && { backgroundColor: colors.acc }, disabled && { opacity: 0.5 }]}>
+    <Text style={[styles.ghostText, active && { color: colors.acc }, primary && { color: colors.priInk, fontWeight: "700" }]}>{checkbox && (active ? "☑︎  " : "☐  ")}{title}</Text>
   </Pressable>;
 }
 
@@ -53,7 +54,7 @@ async function loadHostFile(kind: CalibrationKind, drive: string, frame: RemoteF
   return data;
 }
 
-export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATION_KINDS, lights = [], onChange }: {
+export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATION_KINDS, lights = NO_LIGHTS, onChange }: {
   rigId?: number; initialFilter?: string; kinds?: readonly CalibrationKind[]; lights?: RemoteSub[];
   onChange?: (rows: Selection[]) => void;
 }) {
@@ -109,7 +110,7 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
   }, [source, host]);
 
   useEffect(() => {
-    setLightWarnings([]);
+    setLightWarnings((prev) => (prev.length ? [] : prev));
     if (!saved || !filteredLights.length) return;
     let active = true;
     const setups = filteredLights.map(({ meta }) => ({

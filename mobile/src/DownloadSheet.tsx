@@ -12,6 +12,7 @@ import {
 } from "./downloads";
 import { colors, font } from "./theme";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 export type SheetTarget = { item: string; label: string } | { all: true };
 
@@ -86,7 +87,7 @@ export function DownloadSheet({ target, onClose, server, partyId, partyName, tar
   const p = a.send.progress;
   const pct = p && p.total ? Math.round((100 * p.written) / p.total) : 0;
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={onClose}>
+    <Modal transparent animationType="slide" visible onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <Pressable style={s.scrim} onPress={onClose} accessibilityLabel="Close" />
       <View style={s.sheet} accessibilityViewIsModal>
         <View style={s.grab} />

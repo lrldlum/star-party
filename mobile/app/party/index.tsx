@@ -5,7 +5,7 @@
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
@@ -17,19 +17,21 @@ import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, s
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { PhoneBrowseHero, PhonePartyCard } from "../../src/PhonePartyCard";
-import { useAppearance } from "../../src/Appearance";
+import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { featuredBrowseParty, groupBrowseParties } from "../../src/browseParties";
+import { partyTitle } from "../../src/parties";
 import { phone, phoneType } from "../../src/phoneTokens";
 import { useNightMode } from "../../src/NightMode";
 import { colors, font, type } from "../../src/theme";
-import { NightModeToggle } from "../../src/NightMode";
 import { ErrorRow, Field, GhostButton, GlassCard, Icon, PrimaryButton, useScreenPadding } from "../../src/v5/ui";
 import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
+import { themedSheet } from "../../src/themedStyles";
+import { TabErrorBoundary } from "../../src/TabErrorBoundary";
 
 export default function PartyList() {
   if (isDesktopHostShell()) return <StarboardParties />;
-  return <PhonePartyList />;
+  return <TabErrorBoundary name="Parties"><PhonePartyList /></TabErrorBoundary>;
 }
 
 function PhonePartyList() {
@@ -51,30 +53,41 @@ function PhonePartyList() {
   const [nameTouched, setNameTouched] = useState(false);
   const [readiness, setReadiness] = useState<HostReadiness | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (alive: () => boolean = () => true) => {
     const token = await getToken();
+    if (!alive()) return;
     setSignedIn(!!token);
     try {
       if (!token) {
         setParties([]);
         setHistory([]);
-        setOpenParties(await listOpenParties());
+        const open = await listOpenParties();
+        if (!alive()) return;
+        setOpenParties(open);
       } else {
         const [mine, joinable, past] = await Promise.all([
           listMyParties(),
           listJoinable().catch(() => [] as PartySummary[]),
           api("/api/parties?status=history").then((body) => (body.parties || []) as PartySummary[]).catch(() => [] as PartySummary[]),
         ]);
+        if (!alive()) return;
         setParties(mine);
         setOpenParties(joinable);
         setHistory(past);
       }
       setError("");
     } catch (err) {
+      if (!alive()) return;
       setError(err instanceof Error ? err.message : "Could not load parties.");
     }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]));
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    const alive = () => live;
+    void load(alive);
+    const t = setInterval(() => { void load(alive); }, 10000);
+    return () => { live = false; clearInterval(t); };
+  }, [load]));
 
   async function openCreate() {
     if (!signedIn) { router.push("/login"); return; }
@@ -123,18 +136,46 @@ function PhonePartyList() {
   const { resolved } = useAppearance();
   const light = !night && resolved === "light";
   const { width } = useWindowDimensions();
-  const cols = width >= 1200 ? 5 : width >= 980 ? 4 : width >= 720 ? 3 : 2;
+  const cols = width >= 1100 ? 5 : width >= 860 ? 4 : width >= 640 ? 3 : 2;
   const groupedOpen = groupBrowseParties(openParties);
   const groupedMine = groupBrowseParties(parties || []);
   const featured = featuredBrowseParty([...(parties || []), ...openParties]);
   const mineLive = groupedMine.live.filter((party) => party.id !== featured?.id);
   const openLive = groupedOpen.live.filter((party) => party.id !== featured?.id);
-  const canvas = night ? "#000000" : resolved === "light" ? phone.canvas : "#101216";
+  const canvas = resolved === "light" ? phone.canvas : phone.canvas;
+  const [browseFilter, setBrowseFilter] = useState<"all" | "live" | "tonight" | "rigs">("all");
+  const [browseQuery, setBrowseQuery] = useState("");
+  const shelf = [...(parties || []), ...openParties].filter((party, index, all) => all.findIndex((row) => row.id === party.id) === index).filter((party) => {
+    const hay = `${partyTitle(party)} ${party.target?.name || ""}`.toLowerCase();
+    if (browseQuery && !hay.includes(browseQuery.toLowerCase())) return false;
+    if (browseFilter === "live") return party.status === "live";
+    if (browseFilter === "tonight") return true;
+    if (browseFilter === "rigs") return (party.member_count || 0) < 8;
+    return true;
+  });
   return (
     <View style={[styles.screen, { minHeight: 0, backgroundColor: canvas }]} testID="parties">
-      {signedIn ? <Stack.Screen options={{ headerRight: () => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar partyId={(parties || [])[0]?.id ?? null} /></View>
-      ) }} /> : null}
+      <View style={{ height: 40, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.line }} testID="parties-topbar">
+        {([["all", "All"], ["live", "Live Now"], ["tonight", "Tonight"], ["rigs", "Open Rigs"]] as const).map(([id, label]) => (
+          <Pressable key={id} onPress={() => setBrowseFilter(id)} style={{ height: 26, paddingHorizontal: 8, borderRadius: 13, backgroundColor: browseFilter === id ? phone.teal : phone.selected, justifyContent: "center" }}>
+            <Text style={{ color: browseFilter === id ? "#FFFFFF" : phone.ink, fontFamily: font.sb, fontSize: 11 }}>{label}</Text>
+          </Pressable>
+        ))}
+        <TextInput
+          value={browseQuery}
+          onChangeText={setBrowseQuery}
+          placeholder="Search parties..."
+          placeholderTextColor={phone.muted}
+          style={{ flex: 1, minWidth: 80, height: 28, borderRadius: 14, paddingHorizontal: 10, backgroundColor: phone.surface, color: phone.ink, fontFamily: font.r, fontSize: 12 }}
+          testID="parties-search"
+        />
+        {actions.includes("create") ? (
+          <Pressable onPress={() => setCreating(true)} style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: phone.amber, justifyContent: "center" }} testID="create-party">
+            <Text style={{ color: phone.amberInk, fontFamily: font.b, fontSize: 12 }}>Host Party</Text>
+          </Pressable>
+        ) : null}
+        <AppearanceToggle compact />
+      </View>
       <ScrollView
         style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={[pad, { paddingTop: 12, paddingBottom: 24 }, styles.column]}
@@ -175,6 +216,25 @@ function PhonePartyList() {
           onJoin={(party) => open(party)}
           onView={(party) => open(party)}
         />
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8 }} testID="tonights-parties">
+          <Text style={styles.section}>Tonight's Parties</Text>
+          <Text style={styles.link}>See All &gt;</Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: 8, paddingBottom: 8 }} testID="tonights-parties-shelf">
+          {shelf.map((party) => (
+            <Pressable key={party.id} onPress={() => open(party)} style={{ flex: 1, minWidth: 180, height: 64, borderRadius: 10, backgroundColor: phone.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: phone.line, padding: 8, flexDirection: "row", gap: 8 }} testID={`shelf-${party.id}`}>
+              <View style={{ width: 48, height: 48, borderRadius: 8, backgroundColor: phone.liveCanvas }} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: phone.ink, fontFamily: font.b, fontSize: 12 }} numberOfLines={1}>{partyTitle(party)}</Text>
+                <Text style={{ color: phone.muted, fontFamily: font.r, fontSize: 11 }} numberOfLines={1}>{party.target?.name || "Target pending"}</Text>
+                <View style={{ flexDirection: "row", gap: 4, marginTop: 2 }}>
+                  <Text style={{ color: phone.amberInk, backgroundColor: phone.amber, overflow: "hidden", borderRadius: 8, paddingHorizontal: 6, fontFamily: font.b, fontSize: 10 }}>Join</Text>
+                  <Text style={{ color: phone.ink, backgroundColor: phone.selected, overflow: "hidden", borderRadius: 8, paddingHorizontal: 6, fontFamily: font.sb, fontSize: 10 }}>Reserve</Text>
+                </View>
+              </View>
+            </Pressable>
+          ))}
+        </View>
         <View style={styles.headActions}>
           <Pressable style={[styles.discover, light && { backgroundColor: "rgba(0,0,0,.06)" }]} onPress={() => router.push("/party/join")} testID="discover-join" accessibilityRole="button">
             <Text style={[styles.discoverText, light && { color: "#1D1D1F" }]}>Discover & Join</Text>
@@ -273,57 +333,59 @@ function PhonePartyList() {
         {!signedIn ? (
           <GlassCard style={{ marginTop: 8, gap: 10 }}>
             <Text style={styles.sub}>Sign in to join a party, chat and upload from your ASIAIR.</Text>
-            <PrimaryButton title="Sign in" height={50} onPress={() => router.push("/login")} testID="parties-signin" />
+            <PrimaryButton title="Sign in" height={34} onPress={() => router.push("/login")} testID="parties-signin" />
           </GlassCard>
         ) : null}
-      </ScrollView>
 
-      <View style={[styles.dock, { flexShrink: 0, paddingBottom: 12, paddingLeft: pad.paddingLeft, paddingRight: pad.paddingRight }]}>
-        <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
-          <Icon name="layers" size={18} color={phone.teal} />
-          <Text style={styles.libText}>Masters & Library</Text>
-          <Icon name="chev" size={16} color={phone.muted} />
-        </Pressable>
-        {!creating ? (
-          <View style={[styles.dockRow, styles.column]}>
-            {actions.includes("create") ? (
-              <PrimaryButton title="Mobile Host (2-Person)" onPress={openCreate} style={{ flex: 1.4 }} testID="create-party" />
-            ) : null}
-            <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
-              <Text style={styles.joinText}>Join</Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
+        <View style={[styles.dock, { paddingLeft: 0, paddingRight: 0 }]} testID="parties-footer">
+          <Pressable style={styles.libRow} onPress={() => router.push("/library")} testID="open-library" accessibilityRole="button" accessibilityLabel="Library: saved masters and finished stacks">
+            <Icon name="layers" size={16} color={phone.teal} />
+            <Text style={styles.libText}>Masters & Library</Text>
+            <Icon name="chev" size={14} color={phone.muted} />
+          </Pressable>
+          {!creating ? (
+            <View style={styles.dockRow}>
+              {actions.includes("create") ? (
+                <Pressable onPress={openCreate} style={{ height: 28, paddingHorizontal: 12, borderRadius: 14, backgroundColor: phone.amber, justifyContent: "center" }} testID="create-party">
+                  <Text style={{ color: phone.amberInk, fontFamily: font.b, fontSize: 12 }}>Mobile Host</Text>
+                </Pressable>
+              ) : null}
+              <Pressable style={styles.joinBtn} onPress={() => router.push("/party/join")} testID="join-party" accessibilityRole="button">
+                <Text style={styles.joinText}>Join</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: "#101216" },
+const styles = themedSheet(() => ({
+  screen: { flex: 1, height: "100%", minHeight: 0, backgroundColor: phone.canvas },
   column: { width: "100%", maxWidth: 1280, alignSelf: "center" },
   hero: { marginBottom: 8 },
-  heading: { color: "#fff", fontFamily: font.b, ...phoneType.heading, marginBottom: 4, letterSpacing: -0.67 },
-  section: { color: "#fff", fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10, letterSpacing: -0.22 },
+  heading: { color: phone.ink, fontFamily: font.b, ...phoneType.heading, marginBottom: 4, letterSpacing: -0.67 },
+  section: { color: phone.ink, fontFamily: font.b, ...phoneType.section, marginTop: 8, marginBottom: 10, letterSpacing: -0.22 },
   grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 },
   gridItem: { width: "50%", paddingHorizontal: 6, marginBottom: 12, flexGrow: 0 },
-  hairline: { borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.08)", marginTop: 8, paddingTop: 8 },
+  hairline: { borderTopWidth: 1, borderTopColor: phone.hair, marginTop: 8, paddingTop: 8 },
   h2: { ...type.h2, color: phone.ink },
   sub: { color: phone.body, ...phoneType.body, fontFamily: font.r },
   link: { color: phone.teal, fontSize: 15, fontFamily: font.sb },
   headActions: { flexDirection: "row", marginTop: 10, marginBottom: 8 },
-  discover: { height: 28, paddingHorizontal: 13, borderRadius: 14, backgroundColor: "rgba(255,255,255,.12)", alignItems: "center", justifyContent: "center" },
-  discoverText: { color: "#F5F5F7", fontFamily: font.sb, fontSize: 12 },
+  discover: { height: 28, paddingHorizontal: 13, borderRadius: 14, backgroundColor: phone.selected, alignItems: "center", justifyContent: "center" },
+  discoverText: { color: phone.ink, fontFamily: font.sb, fontSize: 12 },
   picked: { flexDirection: "row", alignItems: "center", gap: 10, height: 56, borderRadius: 14, backgroundColor: colors.accBg, borderWidth: 1, borderColor: "rgba(61,130,115,0.4)", paddingHorizontal: 14, marginVertical: 10 },
   pickedText: { color: colors.ink, fontSize: 16, fontFamily: font.sb, flex: 1 },
   empty: { alignItems: "center", gap: 8, paddingVertical: 48 },
-  dock: { backgroundColor: "rgba(24,26,31,.78)", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.08)", paddingTop: 10, gap: 10 },
-  dockRow: { flexDirection: "row", gap: 10 },
-  libRow: { minHeight: 36, borderRadius: 0, backgroundColor: "transparent", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,.09)", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, width: "100%", maxWidth: 720, alignSelf: "center" },
-  libText: { color: "#F5F5F7", fontSize: 13, fontFamily: font.sb, flex: 1 },
-  joinBtn: { flex: 1, minHeight: 28, height: 28, borderRadius: 14, backgroundColor: "#F2A65E", alignItems: "center", justifyContent: "center" },
-  joinText: { color: "#1a1208", fontFamily: font.b, fontSize: 12 },
+  dock: { backgroundColor: "transparent", paddingTop: 8, gap: 8 },
+  dockRow: { flexDirection: "row", gap: 8 },
+  libRow: { minHeight: 28, height: 28, borderRadius: 0, backgroundColor: "transparent", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, width: "100%" },
+  libText: { color: phone.ink, fontSize: 13, fontFamily: font.sb, flex: 1 },
+  joinBtn: { minHeight: 28, height: 28, paddingHorizontal: 14, borderRadius: 14, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
+  joinText: { color: phone.amberInk, fontFamily: font.b, fontSize: 12 },
   history: { borderWidth: 1, borderColor: phone.line, borderRadius: 16, padding: 14, marginBottom: 8, backgroundColor: phone.surface },
   historyTitle: { color: phone.ink, fontFamily: font.sb, fontSize: 16 },
   closedBadge: { color: phone.muted, fontFamily: font.b, fontSize: 13, letterSpacing: 0.6, marginTop: 4 },
-});
+}));

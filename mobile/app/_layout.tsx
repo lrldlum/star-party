@@ -3,7 +3,8 @@
 // v5: Inter (static, OFL 1.1) loaded with expo-font; GestureHandlerRootView for the UI-thread Live View gestures.
 // Native waits for the fonts (max 2.5 s, never on an error) so there is no flash; web never blocks on them.
 import { useFonts } from "expo-font";
-import { Stack } from "expo-router";
+import { Stack, usePathname } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -14,20 +15,24 @@ import { diag } from "../src/diag";
 import { ReconnectChip } from "../src/ReconnectBanner";
 import { launchServerCheck } from "../src/serverConfig";
 import { isDesktopHostShell } from "../src/hosting";
-import { PhoneTabBar } from "../src/PhoneTabBar";
+import { PhoneTabBar, usePhoneInsets } from "../src/PhoneTabBar";
 import { StarboardNav } from "../src/Starboard";
 import { colors, font } from "../src/theme";
 import { UploadBanner } from "../src/UploadBanner";
 import { UploadKeepAwake, UploadPauseBanner } from "../src/UploadPauseBanner";
 import { HEADER_RIGHT_INSET } from "../src/safeArea";
-import { NightModeProvider, NightModeToggle, useNightMode } from "../src/NightMode";
+import { NightModeProvider, useNightMode } from "../src/NightMode";
 import { NIGHT_CSS, applyNightClass, readNightPref, webStore } from "../src/nightTheme";
 import { AppearanceProvider, AppearanceToggle, useAppearance } from "../src/Appearance";
 import { AppearanceStatusBar } from "../src/AppearanceStatusBar";
-import { applyAppearanceDom, readAppearancePref, resolveAppearance } from "../src/appearancePref";
+import { applyAppearanceDom, chromeColors, readAppearancePref, resolveAppearance } from "../src/appearancePref";
 import { applyPhoneAppearance } from "../src/phoneTokens";
 import { applyResolvedPalette } from "../src/theme";
 import { registerPushNotifications } from "../src/pushNotifications";
+import { lockLandscape } from "../src/landscapeLock";
+import { SplashIntroOverlay } from "../src/SplashIntroOverlay";
+
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const INTER_FONTS = {
   "Inter-Regular": require("../assets/fonts/Inter-Regular.ttf"),
@@ -49,6 +54,7 @@ export default function RootLayout() {
     // Served by the backend itself (unified web): nothing to hop to.
     if (!isSameOriginWeb()) void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
     void getToken().then((token) => { if (token) void registerPushNotifications(); }).catch(() => {});
+    void lockLandscape();
     if (Platform.OS === "web") {
       try {
         const doc = (globalThis as any).document;
@@ -86,7 +92,10 @@ export default function RootLayout() {
     <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <NightModeProvider>
       <AppearanceProvider>
-        <ThemedApp />
+        <View style={{ flex: 1, height: "100%", minHeight: 0 }}>
+          <ThemedApp />
+          <SplashIntroOverlay />
+        </View>
       </AppearanceProvider>
     </NightModeProvider>
     </SafeAreaProvider>
@@ -97,20 +106,26 @@ export default function RootLayout() {
 function ThemedApp() {
   const { night } = useNightMode();
   const { resolved } = useAppearance();
-  const canvas = night ? "#000000" : resolved === "light" ? "#FFFFFF" : colors.bg;
+  const chrome = chromeColors(resolved);
+  const canvas = chrome.background;
+  const path = usePathname() || "";
+  const ins = usePhoneInsets();
+  const live = /^\/party\/\d+/.test(path);
   return (
     <>
       <AppearanceStatusBar />
       {isDesktopHostShell() && <StarboardNav />}
-      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas }}>
+      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas, flexDirection: "row" }} testID="phone-landscape-shell">
+        <PhoneTabBar />
+        <View style={{ flex: 1, minHeight: 0, minWidth: 0, paddingRight: live || isDesktopHostShell() ? 0 : ins.right }} testID="phone-main-content">
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
           screenOptions={({ route }) => ({
-            headerStyle: { backgroundColor: resolved === "light" && !night ? "#FFFFFF" : colors.bg },
-            headerTintColor: colors.ink,
-            headerTitleStyle: { fontFamily: font.b, fontSize: 17, color: colors.ink },
+            headerStyle: { backgroundColor: chrome.background },
+            headerTintColor: chrome.ink,
+            headerTitleStyle: { fontFamily: font.b, fontSize: 15, color: chrome.ink },
             headerShadowVisible: false,
-            contentStyle: { backgroundColor: resolved === "light" && !night ? "#FFFFFF" : colors.bg },
+            contentStyle: { backgroundColor: chrome.background },
             // Every non-root screen: a Back that works even without history, plus iOS swipe-back.
             gestureEnabled: !ROOT_ROUTES.has(route.name),
             headerBackVisible: false,
@@ -119,7 +134,6 @@ function ThemedApp() {
             headerRight: () => (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <AppearanceToggle compact />
-                <NightModeToggle compact />
                 <ReconnectChip />
               </View>
             ),
@@ -128,14 +142,14 @@ function ThemedApp() {
           })}
         >
           <Stack.Screen name="index" options={{ headerShown: false, title: "Welcome" }} />
-          <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight" }} />
+          <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight", headerShown: false }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account", headerShown: false }} />
           <Stack.Screen name="login" options={{ title: "Sign in", headerShown: false }} />
           <Stack.Screen name="onboarding" options={{ title: "Set up your rig", headerShown: false }} />
           <Stack.Screen name="settings" options={{ headerShown: false }} />
           <Stack.Screen name="fields" options={{ title: "Fields", headerShown: !isDesktopHostShell() }} />
-          <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="party/index" options={{ title: "Star Parties", headerShown: false }} />
           <Stack.Screen name="party/create" options={{ title: "Create a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/host" options={{ title: "I want to be a host", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />
@@ -148,7 +162,8 @@ function ThemedApp() {
           <Stack.Screen name="master" options={{ title: "Master" }} />
           <Stack.Screen name="sky" options={{ title: "Sky view", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="sky-checker" options={{ title: "Sky Checker" }} />
-          <Stack.Screen name="library" options={{ title: "Library", headerShown: !isDesktopHostShell() }} />
+          <Stack.Screen name="library" options={{ title: "Library", headerShown: false }} />
+          <Stack.Screen name="calibration" options={{ title: "Calibration", headerShown: false }} />
           <Stack.Screen name="party/join" options={{ title: "Join a party", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/masters" options={{ title: "Masters" }} />
           <Stack.Screen name="party/compare" options={{ title: "Compare masters" }} />
@@ -159,7 +174,7 @@ function ThemedApp() {
         <UploadBanner />
         <UploadPauseBanner />
         <UploadKeepAwake />
-        <PhoneTabBar />
+        </View>
       </View>
     </>
   );

@@ -120,7 +120,7 @@ function LookSlider({ spec, value, onChange }: { spec: SliderSpec; value: number
 const styles = themedSheet(() => ({
   wrap: { gap: 8 },
   chip: { color: colors.ink, fontFamily: font.sb, fontSize: 12, lineHeight: 16 },
-  toggle: { color: "#9BE7C4", fontFamily: font.b, fontSize: 13 },
+  toggle: { color: colors.acc, fontFamily: font.b, fontSize: 13 },
   hint: { color: colors.ink3, fontFamily: font.r, fontSize: 12 },
   sliderLabel: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
   label: { color: colors.ink, fontFamily: font.sb, fontSize: 13 },

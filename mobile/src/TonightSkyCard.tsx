@@ -5,10 +5,13 @@ import { api } from "./api";
 import { BortleChip } from "./BortleChip";
 import { bestText, bestWindow, cToF, combinedCloud, msToMph, nightVerdict, rateHour, toFive, type RatedHour } from "./skyRating";
 import { colors, font } from "./theme";
+import { phone } from "./phoneTokens";
+import { useAppearance } from "./Appearance";
 
 /** Tonight's sky summary. Tap opens Sky Checker. SPEC entry point. */
 export function TonightSkyCard({ partyId, narrowband = false }: { partyId?: number | null; narrowband?: boolean }) {
   const router = useRouter();
+  useAppearance();
   const [line, setLine] = useState("Loading tonight's sky…");
   const [bortle, setBortle] = useState<number | null>(null);
   const [moon, setMoon] = useState("");
@@ -29,8 +32,8 @@ export function TonightSkyCard({ partyId, narrowband = false }: { partyId?: numb
   return (
     <Pressable testID="tonights-sky" accessibilityRole="button" accessibilityLabel="Tonight's sky"
       onPress={() => router.push({ pathname: "/sky-checker", params: partyId ? { party: String(partyId) } : {} })}
-      style={{ backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 14, marginTop: 12 }}>
-      <Text style={{ color: "#A1A1A6", fontFamily: font.b, fontSize: 11, letterSpacing: 0.6 }}>TONIGHT'S SKY</Text>
+      style={{ backgroundColor: phone.surface, borderRadius: 12, padding: 14, marginTop: 12, borderWidth: 1, borderColor: phone.line }}>
+      <Text style={{ color: phone.muted, fontFamily: font.b, fontSize: 11, letterSpacing: 0.6 }}>TONIGHT'S SKY</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
         <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 18, flex: 1 }}>{line}</Text>
         {bortle != null ? <BortleChip bortle={bortle} size="md" /> : null}

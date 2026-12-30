@@ -10,6 +10,7 @@ import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 import { Icon, useBottomPad } from "./v5/ui";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 export type RigSheetData = AvatarMember & { is_you?: boolean; party?: { subs?: number; minutes?: number; points?: number | null } | null };
 
@@ -30,7 +31,7 @@ export function RigSheet({ data, onClose, onEdit, testID = "rig-sheet" }: { data
   ] : [];
   const p = data.party;
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+    <Modal visible transparent animationType="slide" onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <Pressable style={st.scrim} onPress={onClose} testID={`${testID}-scrim`} />
       <View style={[st.sheet, { paddingBottom: bpad }]} testID={testID}>
         <View style={st.grab} />

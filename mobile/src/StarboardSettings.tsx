@@ -6,6 +6,7 @@ import { COPYRIGHT_SHORT, PUBLISHER, SUPPORT_EMAIL, WEBSITE_HOST, WEBSITE_URL } 
 import { parseCoord } from "./settingsCoords";
 import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
 import { AppearanceSegmented } from "./Appearance";
+import { markSplashAfterSignOut } from "./splashIntro";
 
 type MeUser = {
   display_name?: string;
@@ -91,6 +92,7 @@ export function StarboardSettings() {
     try {
       await api("/api/auth/logout", { method: "POST" }).catch(() => {});
       await setToken(null);
+      try { await markSplashAfterSignOut(); } catch { /* splash replay is optional */ }
       router.replace("/login");
     } finally {
       setSigningOut(false);

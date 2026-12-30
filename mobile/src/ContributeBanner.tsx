@@ -45,13 +45,14 @@ const styles = themedSheet(() => ({
   body: { color: colors.ink, fontFamily: font.r, fontSize: 13.5, lineHeight: 19 },
   ctaBlock: { gap: 6, marginTop: 4 },
   cta: {
-    minHeight: 44,
-    borderRadius: 22,
+    minHeight: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: colors.pri,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
   },
-  ctaText: { color: colors.priInk, fontFamily: font.b, fontSize: 16 },
+  ctaText: { color: colors.priInk, fontFamily: font.b, fontSize: 14 },
   howto: { color: colors.ink2, fontFamily: font.r, fontSize: 12.5, lineHeight: 17 },
 }));

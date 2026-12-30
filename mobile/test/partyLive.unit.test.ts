@@ -19,7 +19,7 @@ test("the Live pill follows party status after an idle reopen, even with no fram
   const closed = { status: "closed", state: "ended", close_reason: "inactivity", stack: null };
   assert.equal(showLivePill(closed), false);
   const reopened = partyAfterLifecycle(closed, { status: "live", state: "active", close_reason: null, closed_at: null, stack: null });
-  assert.equal(reopened.status, "live");
+  assert.equal(reopened?.status, "live");
   assert.equal(showLivePill(reopened), true);
   assert.equal(showLivePill({ status: "open", state: "active" }), true);
   assert.equal(showLivePill({ status: "voting", state: "active" }), false);
@@ -27,7 +27,7 @@ test("the Live pill follows party status after an idle reopen, even with no fram
     { status: "closed", state: "ended", target_id: null },
     { status: "live", state: "active", target_id: null, close_reason: null },
   );
-  assert.equal(hostWindow.status, "live");
+  assert.equal(hostWindow?.status, "live");
   assert.equal(showLivePill(hostWindow), true);
 });
 

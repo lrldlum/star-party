@@ -11,8 +11,9 @@ import { font } from "./theme";
 import { RejectedFramesList } from "./RejectedFrames";
 import type { RejectionNotice } from "./rejectReasons";
 import type { PartyMemberInfo } from "./parties";
-import { NightModeToggle } from "./NightMode";
+import { AppearanceToggle } from "./Appearance";
 import { Icon } from "./v5/ui";
+import { themedSheet } from "./themedStyles";
 
 type InspectTab = "rigs" | "calibration" | "chat";
 type Detent = "collapsed" | "half" | "expanded";
@@ -102,7 +103,7 @@ export function PhoneImmersive({
           <Text style={styles.liveText}>LIVE</Text>
         </View>
         <View style={{ flex: 1 }} />
-        <View style={styles.circle}><NightModeToggle compact /></View>
+        <View style={styles.circle}><AppearanceToggle compact /></View>
         <Pressable
           onPress={() => { if (onShare) onShare(); else void Share.share({ message: target }).catch(() => {}); }}
           style={styles.circle}
@@ -180,10 +181,10 @@ export function PhoneImmersive({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   screen: { flex: 1, height: "100%", backgroundColor: phone.liveCanvas },
   stage: { ...StyleSheet.absoluteFill, overflow: "hidden" },
-  wait: { color: phone.muted, textAlign: "center", fontFamily: font.r, fontSize: 16, marginTop: 80 },
+  wait: { color: "#F5F5F7", textAlign: "center", fontFamily: font.r, fontSize: 16, marginTop: 80 },
   scrim: { position: "absolute", top: 0, left: 0, right: 0, height: 140, backgroundColor: phone.scrim },
   topHud: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 8 },
   backPill: { height: 34, borderRadius: 17, paddingHorizontal: 10, backgroundColor: phone.hud, flexDirection: "row", alignItems: "center", gap: 4 },
@@ -203,9 +204,9 @@ const styles = StyleSheet.create({
   },
   grabHit: { alignItems: "center", paddingVertical: 6 },
   grabber: { width: 36, height: 4, borderRadius: 2, backgroundColor: phone.grabber },
-  seg: { flexDirection: "row", backgroundColor: "rgba(255,255,255,0.06)", borderRadius: 10, padding: 3, marginBottom: 8 },
+  seg: { flexDirection: "row", backgroundColor: phone.selected, borderRadius: 10, padding: 3, marginBottom: 8 },
   segBtn: { flex: 1, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: "rgba(255,255,255,0.12)" },
+  segOn: { backgroundColor: phone.surface },
   segText: { color: phone.muted, fontFamily: font.sb, fontSize: 13 },
   segTextOn: { color: phone.ink },
   calStrip: { minHeight: 28, justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.hair, marginBottom: 6 },
@@ -218,4 +219,4 @@ const styles = StyleSheet.create({
   sub: { color: phone.muted, fontFamily: font.r, fontSize: 12 },
   calBtn: { marginTop: 10, height: 30, borderRadius: 15, backgroundColor: phone.amber, alignSelf: "flex-start", paddingHorizontal: 14, justifyContent: "center" },
   calBtnText: { color: phone.amberInk, fontFamily: font.b, fontSize: 13 },
-});
+}));

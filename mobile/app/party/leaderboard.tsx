@@ -8,10 +8,11 @@ import { api } from "../../src/api";
 import { boardFoot, EXPLAINER, podium, stars, thousands, tierChips, tierSegments, TIER_COLORS, type BoardRow } from "../../src/partyFeatures";
 import { RigAvatar } from "../../src/RigAvatar";
 import { colors, font } from "../../src/theme";
-import { NightModeToggle } from "../../src/NightMode";
+import { AppearanceToggle } from "../../src/Appearance";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon, useBottomPad } from "../../src/v5/ui";
 import { themedSheet } from "../../src/themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 
 function Bar({ r, width = "100%" as any }: { r: BoardRow; width?: any }) {
   const segs = tierSegments(r);
@@ -38,7 +39,7 @@ export default function Leaderboard() {
       title: "Leaderboard",
       headerRight: () => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <NightModeToggle compact />
+          <AppearanceToggle compact />
           <Pressable onPress={() => setHow(true)} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 44, flexShrink: 0 }} testID="lb-how" accessibilityRole="button">
             <Icon name="alertc" size={15} color={colors.acc} /><Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 15 }}>How it works</Text>
           </Pressable>
@@ -114,7 +115,7 @@ export default function Leaderboard() {
         <Text style={st.foot} testID="lb-foot">{hours ? "Same rule every night: minutes × stars, added up." : board ? boardFoot(board) : ""}</Text>
       </ScrollView>
 
-      <Modal visible={how} transparent animationType="slide" onRequestClose={() => setHow(false)}>
+      <Modal visible={how} transparent animationType="slide" onRequestClose={() => setHow(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={st.scrim} onPress={() => setHow(false)} />
         <View style={[st.sheet, { paddingBottom: bpad }]} testID="lb-explainer">
           <View style={st.grab} />

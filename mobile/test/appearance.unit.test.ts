@@ -55,26 +55,24 @@ test("system follows the OS scheme and explicit light/dark ignore it", () => {
   assert.equal(resolveAppearance("dark", "light", false), "dark");
 });
 
-test("Red Night Mode overrides both Light and Dark", () => {
-  assert.equal(resolveAppearance("light", "light", true), "night");
-  assert.equal(resolveAppearance("dark", "dark", true), "night");
-  assert.equal(resolveAppearance("system", "light", true), "night");
+test("mobile appearance stays Light or Dark and ignores Red Night Mode", () => {
+  assert.equal(resolveAppearance("light", "light", true), "light");
+  assert.equal(resolveAppearance("dark", "dark", true), "dark");
+  assert.equal(resolveAppearance("system", "light", true), "light");
   applyResolvedPalette("light");
   assert.equal(colors.bg, "#FFFFFF");
-  applyResolvedPalette("night");
-  assert.equal(colors.bg, "#000000");
-  assert.equal(colors.ink, "#FF0000");
-  applyNightPalette(false);
-  assert.equal(colors.bg, "#101216");
+  applyResolvedPalette("dark");
+  assert.equal(colors.bg, "#090D14");
+  assert.equal(colors.ink, "#FFFFFF");
 });
 
-test("Live canvas stays #03060a in Light Mode", () => {
-  assert.equal(LIVE_CANVAS, "#03060a");
-  assert.equal(liveCanvasColor("light"), "#03060a");
-  assert.equal(liveCanvasColor("dark"), "#03060a");
-  assert.equal(isLiveCanvasPath("/party/12"), true);
-  assert.equal(isLiveCanvasPath("/party/masters"), true);
-  assert.equal(isLiveCanvasPath("/master"), true);
+test("Live canvas stays true-black in Light Mode", () => {
+  assert.equal(LIVE_CANVAS, "#000000");
+  assert.equal(liveCanvasColor("light"), "#000000");
+  assert.equal(liveCanvasColor("dark"), "#000000");
+  assert.equal(isLiveCanvasPath("/party/12"), false);
+  assert.equal(isLiveCanvasPath("/party/masters"), false);
+  assert.equal(isLiveCanvasPath("/master"), false);
   assert.equal(isLiveCanvasPath("/settings"), false);
   assert.equal(statusBarStyle("light", false), "dark");
   assert.equal(statusBarStyle("light", true), "light");
@@ -91,20 +89,20 @@ test("Live canvas stays #03060a in Light Mode", () => {
   assert.match(dash, /LIVE_CANVAS/);
   assert.doesNotMatch(dash, /#07111B/);
   const preview = fs.readFileSync(path.join(HERE, "../src/LivePreview.tsx"), "utf8");
-  assert.match(preview, /LIVE_CANVAS|#03060a/);
+  assert.match(preview, /LIVE_CANVAS|#000000/);
   const zoom = fs.readFileSync(path.join(HERE, "../src/ZoomableLiveImage.tsx"), "utf8");
-  assert.match(zoom, /#03060a/);
+  assert.match(zoom, /#000000/);
 });
 
 test("light tokens match Justin Section 8 and paint the live palette", () => {
   assert.equal(LIGHT_TOKENS.bg, "#FFFFFF");
-  assert.equal(LIGHT_TOKENS.bg2, "#F2F2F7");
+  assert.equal(LIGHT_TOKENS.bg2, "#F5F7FA");
   assert.equal(LIGHT_TOKENS.ink, "#1D1D1F");
   assert.equal(LIGHT_TOKENS.ink2, "#6E6E73");
-  assert.equal(LIGHT_TOKENS.pri, "#C86A12");
-  assert.equal(LIGHT_TOKENS.pri2, "#E8923F");
+  assert.equal(LIGHT_TOKENS.pri, "#F59E0B");
+  assert.equal(LIGHT_TOKENS.pri2, "#FBBF24");
   assert.equal(LIGHT_TOKENS.acc, "#0F766E");
-  assert.equal(LIGHT_PHONE.tabActive, "#C86A12");
+  assert.equal(LIGHT_PHONE.tabActive, "#0F766E");
   assert.equal(LIGHT_PHONE.frost, "rgba(249,249,251,.88)");
   applyResolvedPalette("light");
   applyPhoneAppearance("light");
@@ -113,7 +111,7 @@ test("light tokens match Justin Section 8 and paint the live palette", () => {
   assert.equal(phone.canvas, "#FFFFFF");
   applyResolvedPalette("dark");
   applyPhoneAppearance("dark");
-  assert.equal(colors.bg, "#101216");
+  assert.equal(colors.bg, "#090D14");
 });
 
 test("DOM appearance attributes follow preference and night wins", () => {

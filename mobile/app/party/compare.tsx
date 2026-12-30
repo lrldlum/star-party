@@ -11,6 +11,7 @@ import { colors, font } from "../../src/theme";
 import { usePartyStack } from "../../src/usePartyStack";
 import { Icon } from "../../src/v5/ui";
 import { themedSheet } from "../../src/themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 
 export default function CompareMasters() {
   const p = useLocalSearchParams<{ party: string; a?: string; b?: string }>();
@@ -65,7 +66,7 @@ export default function CompareMasters() {
         </View>
         <Text style={st.foot}>Drag the slider on the image. Pick any two: Group or any member.</Text>
       </ScrollView>
-      <Modal visible={!!pick} transparent animationType="fade" onRequestClose={() => setPick(null)}>
+      <Modal visible={!!pick} transparent animationType="fade" onRequestClose={() => setPick(null)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={st.scrim} onPress={() => setPick(null)}>
           <View style={st.menu}>
             {[{ member: "group", name: "Group" } as any, ...members].map((m) => (

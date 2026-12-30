@@ -18,7 +18,10 @@ import { asLifetime, type LifetimeStats } from "../../src/lifetime";
 import { NotificationPrefs } from "../../src/NotificationPrefs";
 import { colors, font } from "../../src/theme";
 import { withV5 } from "../../src/v5/withV5";
-import { NightModeToggle } from "../../src/NightMode";
+import { AppearanceToggle } from "../../src/Appearance";
+import { themedSheet } from "../../src/themedStyles";
+import { ObservingLocationPanel } from "../../src/ObservingLocationPanel";
+import { hydrateLocalLocation, savedObservingLocation } from "../../src/observingLocation";
 
 function Profile() {
   const [rigs, setRigs] = useState<(Rig & { photo?: any; blurhash?: string | null })[]>([]);
@@ -30,6 +33,7 @@ function Profile() {
   const load = useCallback(async () => {
     try {
       setRigs((await api("/api/me/rigs")).rigs || []);
+      void hydrateLocalLocation();
       api("/api/me").then((m) => {
         setMe(m?.user ? { ...m.user, name: m.user.display_name || "You" } : null);
         if (m?.lifetime) setLifetime(asLifetime(m.lifetime));
@@ -72,9 +76,9 @@ function Profile() {
   const active = rigs.find((r) => r.is_default) ?? null;
   return (
     <ScrollView style={s.screen} contentContainerStyle={{ paddingBottom: 40 }}>
-      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><NightModeToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
+      <Stack.Screen options={{ headerRight: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><AppearanceToggle compact /><ReconnectChip /><HeaderAvatar /></View> }} />
       <Text style={s.title}>Profile</Text>
-      <NightModeToggle />
+      <AppearanceToggle />
       {me ? (
         <View style={[s.card, s.meCard]} testID="profile-avatar-card">
           <View>
@@ -98,6 +102,7 @@ function Profile() {
         </View>
       ) : null}
       {me ? <LifetimeCard stats={lifetime} /> : null}
+      {me ? <ObservingLocationPanel initial={savedObservingLocation(me)} onSaved={() => { void load(); }} /> : null}
       {me ? <BortleEditor user={me} onChange={(u) => setMe({ ...u, name: u.display_name || me.name })} /> : null}
       {me ? <NotificationPrefs /> : null}
       <View style={s.head}>
@@ -172,7 +177,7 @@ function Stat({ v, l }: { v: string; l: string }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = themedSheet(() => ({
   screen: { flex: 1, backgroundColor: "transparent", padding: 20 },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", marginBottom: 8 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 },
@@ -180,9 +185,9 @@ const s = StyleSheet.create({
   add: { height: 30, borderRadius: 15, backgroundColor: colors.amber, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
   addText: { color: colors.amberInk, fontFamily: font.b },
   muted: { fontFamily: font.r, color: colors.muted, marginTop: 6, lineHeight: 20 },
-  empty: { backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 20, marginTop: 12 },
+  empty: { backgroundColor: colors.surf, borderRadius: 12, padding: 20, marginTop: 12 },
   emptyTitle: { color: colors.ink, fontSize: 18, fontFamily: font.b },
-  card: { backgroundColor: "rgba(255,255,255,0.04)", borderRadius: 12, padding: 14, marginTop: 12 },
+  card: { backgroundColor: colors.surf, borderRadius: 12, padding: 14, marginTop: 12 },
   cardOn: { backgroundColor: "rgba(98,214,190,0.08)" },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
@@ -193,7 +198,7 @@ const s = StyleSheet.create({
   addGhost: { backgroundColor: "transparent", borderWidth: 1, borderColor: colors.line2 },
   rigRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   emptyCircle: { alignSelf: "center", width: 96, height: 96, borderRadius: 48, borderWidth: 1, borderStyle: "dashed", borderColor: "rgba(61,130,115,0.5)", backgroundColor: colors.accBg, alignItems: "center", justifyContent: "center", marginBottom: 12 },
-  photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 30, paddingHorizontal: 12, borderRadius: 15, backgroundColor: "rgba(255,255,255,0.08)" },
+  photoBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 30, paddingHorizontal: 12, borderRadius: 15, backgroundColor: colors.surf3 },
   photoBtnText: { color: colors.ink, fontFamily: font.sb, fontSize: 14 },
   pill: { color: colors.acc, backgroundColor: colors.accBg, borderRadius: 11, paddingHorizontal: 8, paddingVertical: 2, fontFamily: font.b, fontSize: 11, overflow: "hidden" },
   stats: { flexDirection: "row", gap: 6, marginTop: 10 },
@@ -203,6 +208,6 @@ const s = StyleSheet.create({
   actions: { flexDirection: "row", gap: 18, marginTop: 6 },
   link: { color: colors.teal, fontFamily: font.sb, paddingVertical: 8 },
   err: { fontFamily: font.r, color: colors.rose, marginTop: 10 },
-});
+}));
 
 export default withV5(Profile, { art: "app" });

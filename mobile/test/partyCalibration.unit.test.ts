@@ -75,10 +75,11 @@ test("Wave 2 phone and Windows live screens keep their layout and show party cal
   const path = require("node:path") as typeof import("node:path");
   const room = fs.readFileSync(path.join(__dirname, "../app/party/[id].tsx"), "utf8");
   const windows = fs.readFileSync(path.join(__dirname, "../src/StarboardLive.tsx"), "utf8");
-  assert.match(room, /<DashboardPanel/);
+  assert.match(room, /testID="live-hud"/);
   assert.match(room, /<PhoneImmersive/);
   assert.match(room, /<PartyCalibrationCard calibration=\{party\.party_calibration\}/);
-  assert.match(room, /CALIBRATION · YOUR RIG/);
+  assert.match(room, /inspect-\$\{tab\}/);
+  assert.match(room, /"calibration"/);
   assert.match(windows, /<LiveDashboard/);
   assert.match(windows, /<PartyCalibrationStarboard calibration=\{party\?\.party_calibration\}/);
   const dash = fs.readFileSync(path.join(__dirname, "../src/starboard/LiveDashboard.tsx"), "utf8");

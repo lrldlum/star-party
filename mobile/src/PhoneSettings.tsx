@@ -7,7 +7,10 @@ import { parseCoord } from "./settingsCoords";
 import { colors, font } from "./theme";
 import { withV5 } from "./v5/withV5";
 import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
+import { saveObservingLocation } from "./observingLocation";
+import { clearForecastCache } from "./skyForecast";
 import { AppearanceSegmented } from "./Appearance";
+import { markSplashAfterSignOut } from "./splashIntro";
 import { useNightMode } from "./NightMode";
 import { themedSheet } from "./themedStyles";
 
@@ -79,7 +82,8 @@ function PhoneSettings() {
     if ("error" in latitude) { setLocationNote(latitude.error); return; }
     if ("error" in longitude) { setLocationNote(longitude.error); return; }
     try {
-      await api("/api/me/location", { method: "PUT", body: JSON.stringify({ latitude: latitude.value, longitude: longitude.value }) });
+      await saveObservingLocation({ label: "Saved site", latitude: latitude.value, longitude: longitude.value, source: "profile" });
+      clearForecastCache();
       setLocationNote("Saved");
       await load();
     } catch (failure) {
@@ -95,6 +99,7 @@ function PhoneSettings() {
   async function signOut() {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     await setToken(null);
+    try { await markSplashAfterSignOut(); } catch { /* splash replay is optional */ }
     router.replace("/");
   }
 
@@ -234,7 +239,7 @@ const s = themedSheet(() => ({
   content: { padding: 20, paddingBottom: 48, width: "100%", maxWidth: "100%" },
   title: { color: colors.ink, fontSize: 28, lineHeight: 34, fontFamily: font.b, fontWeight: "700", textAlign: "left" },
   lead: { color: colors.muted, fontFamily: font.r, marginTop: 6, marginBottom: 8, lineHeight: 20 },
-  card: { backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.06)", padding: 16, marginTop: 12, width: "100%" },
+  card: { backgroundColor: colors.surf, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 16, marginTop: 12, width: "100%" },
   kicker: { color: colors.muted, fontFamily: font.sb, fontSize: 11, fontWeight: "600", letterSpacing: 0.6, marginBottom: 8, textTransform: "uppercase" },
   name: { color: colors.ink, fontSize: 17, fontFamily: font.b },
   muted: { color: colors.muted, fontFamily: font.r, marginTop: 6, lineHeight: 20 },

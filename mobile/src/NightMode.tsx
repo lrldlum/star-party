@@ -194,7 +194,7 @@ const styles = themedSheet(() => ({
     zIndex: 2147483000,
   },
   toggle: {
-    minHeight: 36,
+    minHeight: 30,
     paddingHorizontal: 10,
     borderRadius: 18,
     borderWidth: 1,
@@ -204,7 +204,7 @@ const styles = themedSheet(() => ({
     alignItems: "center",
     gap: 6,
   },
-  toggleCompact: { width: 36, paddingHorizontal: 0, justifyContent: "center" },
+  toggleCompact: { width: 30, height: 30, paddingHorizontal: 0, justifyContent: "center" },
   toggleOn: { borderColor: "#FF0000", backgroundColor: "#1A0000" },
   toggleText: { color: colors.ink, fontFamily: font.sb, fontSize: 12 },
   toggleTextOn: { color: "#FF0000" },

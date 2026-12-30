@@ -72,7 +72,7 @@ export function UploadPauseBanner({ force = false }: { force?: boolean }) {
   const banner = uploadPauseBanner({ watching, uploading: uploading || force, queued, desktop });
   if (!banner.visible) return null;
   return (
-    <View testID="upload-pause-banner" style={{ backgroundColor: "#1A2A22", borderBottomWidth: 1, borderBottomColor: colors.warn, paddingHorizontal: 14, paddingVertical: 10, gap: 6 }}>
+    <View testID="upload-pause-banner" style={{ backgroundColor: colors.surf, borderBottomWidth: 1, borderBottomColor: colors.warn, paddingHorizontal: 14, paddingVertical: 10, gap: 6 }}>
       <Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 13, lineHeight: 18 }}>{banner.text}</Text>
       <Text testID="upload-pause-queued" style={{ color: colors.warn, fontFamily: font.m, fontSize: 12 }}>{banner.queuedLine}</Text>
       <Pressable
@@ -82,7 +82,7 @@ export function UploadPauseBanner({ force = false }: { force?: boolean }) {
         onPress={() => setKeepAwakePreference(!enabled)}
         style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}
       >
-        <Text style={{ color: "#9BE7C4", fontFamily: font.sb, fontSize: 13 }}>{enabled ? "Screen stays on" : "Allow screen to sleep"}</Text>
+        <Text style={{ color: colors.acc, fontFamily: font.sb, fontSize: 13 }}>{enabled ? "Screen stays on" : "Allow screen to sleep"}</Text>
       </Pressable>
     </View>
   );

@@ -5,11 +5,16 @@ import { labelsFor, type EcosystemLabels } from "./ecosystems";
 
 export function useEcosystemLabels(): EcosystemLabels & { ecosystemId: string | null; reload: () => void } {
   const [ecosystemId, setEcosystemId] = useState<string | null>(null);
-  const load = useCallback(() => {
+  const load = useCallback((alive: () => boolean = () => true) => {
     api("/api/me").then((me) => {
+      if (!alive()) return;
       setEcosystemId(me?.user?.ecosystem_id || me?.onboarding?.ecosystem_id || null);
     }).catch(() => {});
   }, []);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    load(() => live);
+    return () => { live = false; };
+  }, [load]));
   return { ...labelsFor(ecosystemId), ecosystemId, reload: load };
 }

@@ -26,6 +26,8 @@ import { bg as bgArt } from "./art";
 import { icons, type IconName } from "./icons";
 import { themedSheet } from "../themedStyles";
 
+export type { IconName };
+
 export function Icon({ name, size = 20, color = colors.ink2, style }: { name: IconName; size?: number; color?: string; style?: StyleProp<ImageStyle> }) {
   return <Image source={icons[name]} style={[{ width: size, height: size, tintColor: color }, style]} resizeMode="contain" accessibilityIgnoresInvertColors />;
 }
@@ -33,13 +35,12 @@ export function Icon({ name, size = 20, color = colors.ink2, style }: { name: Ic
 export type ScreenEdges = { top?: boolean; bottom?: boolean };
 
 /** Safe-area padding for a screen: left/right always; top only when the screen has no native header. */
-export function useScreenPadding(edges: ScreenEdges = {}, base = 20) {
-  const ins = useSafeAreaInsets();
+export function useScreenPadding(edges: ScreenEdges = {}, _base = 20) {
   return {
-    paddingLeft: Math.max(base, ins.left + 8),
-    paddingRight: Math.max(base, ins.right + 8),
-    paddingTop: edges.top ? ins.top + 8 : 0,
-    paddingBottom: edges.bottom === false ? 0 : ins.bottom + 16,
+    paddingLeft: 12,
+    paddingRight: 12,
+    paddingTop: edges.top ? 8 : 0,
+    paddingBottom: edges.bottom === false ? 0 : 12,
   };
 }
 
@@ -63,8 +64,8 @@ export function V5Screen({ children, art = "app", edges = {}, scroll = true, sty
   );
 }
 
-export function PrimaryButton({ title, onPress, disabled, busy, height = 56, testID, style, accessibilityLabel }: {
-  title: string; onPress?: () => void; disabled?: boolean; busy?: boolean; height?: 56 | 50 | 44 | 32; testID?: string;
+export function PrimaryButton({ title, onPress, disabled, busy, height = 34, testID, style, accessibilityLabel }: {
+  title: string; onPress?: () => void; disabled?: boolean; busy?: boolean; height?: 56 | 50 | 44 | 36 | 34 | 32; testID?: string;
   style?: StyleProp<ViewStyle>; accessibilityLabel?: string;
 }) {
   const off = disabled || busy;
@@ -78,7 +79,7 @@ export function PrimaryButton({ title, onPress, disabled, busy, height = 56, tes
       accessibilityState={{ disabled: !!off }}
       style={({ pressed }) => [primaryButton, { height, borderRadius: height / 2 }, off && { opacity: 0.5 }, pressed && { transform: [{ scale: 0.97 }] }, style]}
     >
-      {busy ? <ActivityIndicator color={colors.priInk} /> : <Text style={[primaryText, height < 56 && { fontSize: 16 }]}>{title}</Text>}
+      {busy ? <ActivityIndicator color={colors.priInk} /> : <Text style={[primaryText, height <= 36 && { fontSize: 14 }, height > 36 && height < 56 && { fontSize: 16 }]}>{title}</Text>}
     </Pressable>
   );
 }
@@ -185,7 +186,7 @@ const s = themedSheet(() => ({
   banner: { borderRadius: 16, padding: 14, borderWidth: 1, gap: 4, marginTop: 12 },
   bannerTitle: { fontSize: 15, fontFamily: font.b },
   bannerBody: { color: colors.ink2, fontSize: 13, lineHeight: 18, fontFamily: font.r },
-  chip: { height: 26, borderRadius: 13, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
+  chip: { height: 26, borderRadius: 13, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: colors.line },
   chipText: { fontSize: 12, fontFamily: font.b },
   dot: { width: 6, height: 6, borderRadius: 3 },
   live: { backgroundColor: "#B91C1C", minHeight: 22, borderRadius: 11, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 },

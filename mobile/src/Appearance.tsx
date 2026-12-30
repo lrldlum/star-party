@@ -7,7 +7,7 @@ import {
 } from "./appearancePref";
 import { applyPhoneAppearance } from "./phoneTokens";
 import { useNightMode } from "./NightMode";
-import { applyResolvedPalette, colors, font, themeRevision } from "./theme";
+import { applyResolvedPalette, colors, currentAppearance, font, themeRevision } from "./theme";
 import { webStore } from "./nightTheme";
 import { themedSheet } from "./themedStyles";
 
@@ -71,7 +71,7 @@ function ensureLightCss() {
 }
 
 function applyResolved(pref: AppearancePref, resolved: ResolvedAppearance) {
-  applyResolvedPalette(resolved);
+  if (currentAppearance() !== resolved) applyResolvedPalette(resolved);
   applyPhoneAppearance(resolved);
   if (Platform.OS !== "web") return;
   try {
@@ -84,11 +84,16 @@ function applyResolved(pref: AppearancePref, resolved: ResolvedAppearance) {
 }
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
-  const { night } = useNightMode();
+  useNightMode();
   const [pref, setPrefState] = useState<AppearancePref>(() => readAppearancePref(webStore()));
   const [systemScheme, setSystemScheme] = useState<ColorScheme>(() => readSystemScheme());
-  const resolved = resolveAppearance(pref, systemScheme, night);
+  const resolved = resolveAppearance(pref, systemScheme, false);
   const [revision, setRevision] = useState(0);
+  // Paint tokens during render so the first Light Mode frame is not stuck on Dark colors.
+  if (currentAppearance() !== resolved) {
+    applyResolvedPalette(resolved);
+    applyPhoneAppearance(resolved);
+  }
 
   const persist = useCallback((next: AppearancePref) => {
     writeAppearancePref(webStore(), next);
@@ -233,22 +238,22 @@ const styles = themedSheet(() => ({
     alignSelf: "flex-start",
   },
   segBtn: { minHeight: 44, minWidth: 72, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
-  segBtnOn: { backgroundColor: "rgba(255,255,255,0.08)" },
+  segBtnOn: { backgroundColor: colors.surf3 },
   segBtnLight: { backgroundColor: "rgba(0,0,0,0.06)" },
   segText: { color: colors.ink2, fontFamily: font.sb, fontSize: 13 },
   segTextOn: { color: colors.pri, fontFamily: font.b },
   toggle: {
-    minHeight: 44,
-    minWidth: 44,
+    minHeight: 30,
+    minWidth: 30,
     paddingHorizontal: 10,
-    borderRadius: 18,
+    borderRadius: 15,
     borderWidth: 1,
     borderColor: colors.line,
     backgroundColor: colors.surf,
     alignItems: "center",
     justifyContent: "center",
   },
-  toggleCompact: { width: 44, paddingHorizontal: 0 },
+  toggleCompact: { width: 30, height: 30, paddingHorizontal: 0 },
   toggleLight: { backgroundColor: "#FFFFFF", borderColor: "rgba(0,0,0,.08)" },
   toggleText: { color: colors.ink, fontFamily: font.sb, fontSize: 12 },
   toggleTextLight: { color: "#1D1D1F" },

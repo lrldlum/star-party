@@ -588,7 +588,7 @@ const styles = themedSheet(() => ({
   chipText: { color: colors.ink, fontFamily: font.sb, fontSize: 15 },
   chipTextOn: { fontFamily: font.r, color: colors.amberInk },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  frame: { height: 220, backgroundColor: "#05080d", borderRadius: 14, overflow: "hidden" },
+  frame: { height: 220, backgroundColor: "#000000", borderRadius: 14, overflow: "hidden" },
   preview: { width: "100%", height: 220 },
   before: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden", borderRightWidth: 2, borderRightColor: colors.ink },
   badge: { position: "absolute", top: 8, color: colors.ink, backgroundColor: "rgba(7,16,24,.72)", paddingHorizontal: 8, paddingVertical: 2,

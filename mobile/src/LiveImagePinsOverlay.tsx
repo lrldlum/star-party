@@ -17,6 +17,7 @@ import { webProfileName } from "./storage/webProfile";
 import { colors, font } from "./theme";
 import { useNightMode } from "./NightMode";
 import { measureLiveSafeZone } from "./liveSafeZone";
+import { themedSheet } from "./themedStyles";
 
 type Props = {
   partyId: string;
@@ -345,7 +346,7 @@ export function LiveImagePinsOverlay({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   wrap: { ...StyleSheet.absoluteFill, zIndex: 12 },
   toolbar: { position: "absolute", top: 58, right: 12, flexDirection: "row", gap: 8, zIndex: 22 },
   chip: { height: 28, borderRadius: 14, paddingHorizontal: 10, justifyContent: "center", backgroundColor: "rgba(8,12,22,0.88)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)" },
@@ -363,4 +364,4 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", justifyContent: "space-between" },
   note: { fontFamily: font.r, fontSize: 13, lineHeight: 18 },
   error: { position: "absolute", left: 10, bottom: 10, fontFamily: font.r, fontSize: 12 },
-});
+}));

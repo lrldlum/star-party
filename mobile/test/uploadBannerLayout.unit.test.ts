@@ -15,7 +15,7 @@ test("UploadBanner is docked in flex flow below the root Stack (never position: 
     "UploadBanner must not float with position: absolute (overlaps WatchCard on party/[id])",
   );
   assert.match(banner, /testID="upload-banner-dock"/);
-  assert.match(banner, /paddingBottom:\s*uploadBannerDockPaddingBottom\(insets\.bottom\)/);
+  assert.match(banner, /paddingBottom:\s*8,\s*paddingLeft:\s*12,\s*paddingRight:\s*12/);
   assert.match(
     layout,
     /<View style=\{\{\s*flex:\s*1,\s*overflow:\s*"hidden"\s*\}\}>\s*<Stack[\s\S]*<\/Stack>\s*<\/View>\s*<UploadBanner \/>/,
@@ -35,7 +35,7 @@ test("uploadBannerDockPaddingBottom respects bottom safe-area inset", () => {
 test("v5 UploadStrip: root dock hides on its own party route, pads all safe-area insets, no redundant Live view link", () => {
   const banner = fs.readFileSync(path.join(ROOT, "src/UploadBanner.tsx"), "utf8").replace(/\/\/.*$/gm, "");
   assert.match(banner, /rootStripHidden\(path, job\.partyId\)/);
-  assert.match(banner, /paddingLeft:\s*insets\.left,\s*paddingRight:\s*insets\.right/);
+  assert.match(banner, /paddingLeft:\s*12,\s*paddingRight:\s*12/);
   assert.doesNotMatch(banner, />\s*Live view\s*</);
   const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
   assert.match(room, /<UploadStrip\b/, "the party screen renders the strip in its chat pane");

@@ -12,6 +12,8 @@ import { theaterToken } from "./theaterMode";
 import { clampPan, doubleTap, fitSize, pinch, wheelZoom, zoomLabel, type View2D } from "./zoom";
 import { LiveCompareLayer } from "./LiveCompareLayer";
 import type { CompareStack } from "./liveCompare";
+import { StatusBar } from "expo-status-bar";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 function webClass(name: string): object {
   return Platform.OS === "web" ? ({ className: name } as object) : {};
@@ -147,7 +149,7 @@ export function TheaterLiveView({
     : { opacity: hudOpacity };
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <View
         ref={stageRef as never}
         style={{ flex: 1, backgroundColor: bg, zIndex: night && inspectColor ? 2147483646 : undefined }}
@@ -155,6 +157,7 @@ export function TheaterLiveView({
         testID="theater-live"
         accessibilityLabel="Theater live view"
       >
+        <StatusBar style="light" />
         <View
           pointerEvents="none"
           style={{

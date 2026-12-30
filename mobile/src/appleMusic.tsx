@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { hitSlopFor, phone, phoneType, tabular } from "./phoneTokens";
 import { font } from "./theme";
+import { themedSheet } from "./themedStyles";
+import { useAppearance } from "./Appearance";
 
 const sys = Platform.select({ ios: "System", android: "sans-serif", default: font.r }) as string;
 const sysSb = Platform.select({ ios: "System", android: "sans-serif-medium", default: font.sb }) as string;
@@ -19,20 +21,28 @@ function loadBlur(): null | ((props: { intensity?: number; tint?: string; style?
 }
 
 /** Frosted translucent fill. BlurView on iOS when expo-blur is installed; Android uses the translucent fallback. */
-export function Frost({ children, style, intensity = 40, testID, tone = "tab" }: {
+export function Frost({ children, style, intensity = 40, testID, tone = "tab", pointerEvents }: {
   children?: ReactNode; style?: StyleProp<ViewStyle>; intensity?: number; testID?: string; tone?: "tab" | "hud" | "sheet";
+  pointerEvents?: "auto" | "none" | "box-none" | "box-only";
 }) {
+  const { resolved } = useAppearance();
   const fill = tone === "hud" ? phone.hud : tone === "sheet" ? phone.sheet : phone.frost;
+  const tint = resolved === "light" ? "light" : "dark";
   const BlurView = Platform.OS === "ios" ? loadBlur() : null;
   if (BlurView) {
     return (
-      <View style={[{ overflow: "hidden" }, style]} testID={testID}>
-        <BlurView intensity={intensity} tint="dark" style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} />
+      <View style={[{ overflow: "hidden" }, style]} testID={testID} pointerEvents={pointerEvents}>
+        <BlurView intensity={intensity} tint={tint} style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} />
         {children}
       </View>
     );
   }
-  return <View style={[{ backgroundColor: Platform.OS === "android" ? "rgba(24,26,31,0.86)" : fill, overflow: "hidden" }, style]} testID={testID}>{children}</View>;
+  const androidFill = resolved === "light"
+    ? (tone === "hud" ? "rgba(248,248,250,0.94)" : "rgba(249,249,251,0.96)")
+    : resolved === "night"
+      ? "#000000"
+      : "rgba(24,26,31,0.86)";
+  return <View style={[{ backgroundColor: Platform.OS === "android" ? androidFill : fill, overflow: "hidden" }, style]} testID={testID} pointerEvents={pointerEvents}>{children}</View>;
 }
 
 export function Hairline({ style }: { style?: StyleProp<ViewStyle> }) {
@@ -91,7 +101,7 @@ export function Pill({
   accessibilityLabel?: string;
   visual?: number;
 }) {
-  const bg = tone === "amber" ? phone.amber : tone === "live" ? phone.live : tone === "frost" ? phone.badge : "rgba(255,255,255,0.08)";
+  const bg = tone === "amber" ? phone.amber : tone === "live" ? phone.live : tone === "frost" ? phone.badge : phone.selected;
   const ink = tone === "amber" ? phone.amberInk : phone.ink;
   const slop = hitSlopFor(visual, Platform.OS);
   return (
@@ -125,7 +135,7 @@ export function MidnightGlow() {
   return <View pointerEvents="none" style={styles.glow} />;
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   hair: { height: StyleSheet.hairlineWidth, backgroundColor: phone.hair, alignSelf: "stretch" },
   largeTitle: { color: phone.ink, fontFamily: amFont.b, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.4 },
   section: {
@@ -155,16 +165,16 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   rowSep: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: phone.divider, marginLeft: 56 },
-  tile: { width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  tile: { width: 32, height: 32, borderRadius: 8, backgroundColor: phone.selected, alignItems: "center", justifyContent: "center" },
   rowTitle: { color: phone.ink, fontFamily: amFont.sb, fontSize: 16 },
   rowSub: { color: phone.muted, fontFamily: amFont.r, fontSize: 13, marginTop: 2 },
   rowValue: { color: phone.muted, fontFamily: amFont.r, fontSize: 15, maxWidth: "42%" },
   chev: { color: phone.muted, fontSize: 22, lineHeight: 22, marginLeft: 2 },
   pill: { paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   pillText: { fontFamily: amFont.b, fontSize: 12 },
-  inline: { height: 24, borderRadius: 12, paddingHorizontal: 10, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  inline: { height: 24, borderRadius: 12, paddingHorizontal: 10, backgroundColor: phone.selected, alignItems: "center", justifyContent: "center" },
   inlineText: { color: phone.ink, fontFamily: amFont.sb, fontSize: 12 },
   glow: { position: "absolute", top: 0, left: 0, right: 0, height: 180, backgroundColor: phone.glow },
-});
+}));
 
 export { phone, phoneType, tabular };

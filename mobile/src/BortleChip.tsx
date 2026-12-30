@@ -1,7 +1,8 @@
 import { Text, View } from "react-native";
 import { BORTLE_CLASS, BORTLE_RGB, RED_BORDER, RED_FILL, sourceLabel } from "./bortleScale";
 import { font } from "./theme";
-import { Icon, type IconName } from "./v5/ui";
+import { Icon } from "./v5/ui";
+import type { IconName } from "./v5/icons";
 
 const HEIGHT = { sm: 17, md: 26, lg: 58 } as const;
 

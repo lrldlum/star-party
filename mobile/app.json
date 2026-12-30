@@ -4,14 +4,28 @@
     "slug": "stacktogether",
     "scheme": "stacktogether",
     "version": "1.0.3.4",
-    "orientation": "default",
+    "orientation": "landscape",
     "icon": "./assets/icon.png",
+    "assetBundlePatterns": ["**/*"],
+    "splash": {
+      "backgroundColor": "#000000",
+      "resizeMode": "cover"
+    },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.polaroytech.starparty",
       "infoPlist": {
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UIRequiresFullScreen": true,
         "NSLocalNetworkUsageDescription": "Star Party reads subs from your ASIAIR over its Wi-Fi (SMB, read-only). It never changes or deletes anything on the ASIAIR.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
@@ -19,7 +33,9 @@
         "NSBonjourServices": [
           "_smb._tcp"
         ],
-        "NSLocationWhenInUseUsageDescription": "iOS only shows the Wi-Fi name (to spot your ASIAIR_ hotspot) to apps with location access. Star Party does not track where you are.",
+        "NSLocationWhenInUseUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
+        "NSLocationAlwaysUsageDescription": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site.",
         "NSHumanReadableCopyright": "Copyright © 2026 Polaroy Technologies LLC. All rights reserved.",
         "ITSAppUsesNonExemptEncryption": false
       },
@@ -27,6 +43,7 @@
     },
     "android": {
       "package": "com.polaroytech.starparty",
+      "screenOrientation": "landscape",
       "usesCleartextTraffic": true,
       "permissions": [
         "INTERNET",
@@ -36,7 +53,8 @@
         "CHANGE_WIFI_STATE",
         "CHANGE_NETWORK_STATE",
         "CHANGE_WIFI_MULTICAST_STATE",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ],
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -80,6 +98,20 @@
       "expo-secure-store",
       "expo-sharing",
       "expo-image",
+      "expo-video",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "resizeMode": "cover"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Star Party uses your location to show tonight's cloud cover, seeing, and Bortle class, and to read the ASIAIR Wi-Fi name. Location stays on this device unless you save an observing site."
+        }
+      ],
       [
         "react-native-wifi-reborn",
         {

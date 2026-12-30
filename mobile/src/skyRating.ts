@@ -113,7 +113,7 @@ export function rateHour(h: HourInput): { rating: Rate; dew: ReturnType<typeof d
   return { rating, dew, reasons };
 }
 
-export type RatedHour = HourInput & { localHour: number; rating: Rate; targetAlt?: number | null };
+export type RatedHour = HourInput & { localHour: number; rating: Rate; targetAlt?: number | null; tempF?: number | null };
 
 export function bestWindow(hours: RatedHour[], useTarget: boolean): { start: number; end: number } | null {
   let best: [number, number] = [0, 0];

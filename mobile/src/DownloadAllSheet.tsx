@@ -11,6 +11,7 @@ import { RigAvatar } from "./RigAvatar";
 import { colors, font } from "./theme";
 import { Icon, PrimaryButton, useBottomPad } from "./v5/ui";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 export type DlMember = DlItem & { bytes?: number | null; photo?: any; line?: string };
 const FORMATS = [{ key: "fits", label: "FITS 32-bit", f: 1 }, { key: "tiff", label: "TIFF 16-bit", f: 0.5 }, { key: "jpeg", label: "JPEG", f: 0.04 }] as const;
@@ -68,7 +69,7 @@ export function DownloadAllSheet({ visible, onClose, stackId, server, headers, t
   );
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
       <Pressable style={st.scrim} onPress={onClose} />
       <View style={[st.sheet, { paddingBottom: bpad }]} testID={testID}>
         <View style={st.grab} />

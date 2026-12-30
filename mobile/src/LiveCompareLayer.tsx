@@ -7,6 +7,7 @@ import { LiveCompareSlider, LiveCompareToggle } from "./LiveCompareSlider";
 import { ensureCompareCss, webClass } from "./liveCompare";
 import { useLiveCompare } from "./useLiveCompare";
 import type { CompareStack } from "./liveCompare";
+import { themedSheet } from "./themedStyles";
 
 function theaterOpen(): boolean {
   if (typeof document === "undefined") return false;
@@ -102,8 +103,8 @@ export function LiveCompareLayer({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(() => ({
   layer: { zIndex: 18 },
   theaterLayer: { zIndex: 36 },
   dock: { position: "absolute", zIndex: 26, flexDirection: "row", alignItems: "center" },
-});
+}));

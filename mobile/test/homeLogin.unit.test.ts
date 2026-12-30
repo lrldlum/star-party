@@ -21,6 +21,22 @@ test("hero artwork paths pick the designer desktop and mobile webp files", () =>
   assert.equal(loginHeroUrl("https://app.example.test/", true), "https://app.example.test/static/starboard/login_hero_mobile.webp");
 });
 
+test("native and web sign-in use the Maine map backgrounds for Light and Dark Mode", () => {
+  const dark = path.join(HERE, "../assets/login/signin_bg_dark.jpg");
+  const lightBg = path.join(HERE, "../assets/login/signin_bg_light.jpg");
+  assert.equal(fs.existsSync(dark), true);
+  assert.equal(fs.existsSync(lightBg), true);
+  assert.ok(fs.statSync(dark).size > 50_000);
+  assert.ok(fs.statSync(lightBg).size > 50_000);
+  const epic = fs.readFileSync(path.join(HERE, "../src/EpicHomeLogin.tsx"), "utf8");
+  assert.match(epic, /signin_bg_dark\.jpg/);
+  assert.match(epic, /signin_bg_light\.jpg/);
+  assert.match(epic, /objectFit: "cover"/);
+  assert.match(epic, /objectPosition: "center"/);
+  assert.match(epic, /typeof mod === "string"/);
+  assert.doesNotMatch(epic, /login_hero_mobile\.webp/);
+});
+
 test("login and signup validation catch empty and mismatched fields", () => {
   assert.equal(loginIdentityError(""), "Enter your email or username.");
   assert.equal(loginIdentityError("ada"), "");
@@ -51,8 +67,12 @@ test("Welcome, Login, and Create Account share the epic Home + Login screen", ()
   assert.match(epic, /login-toggle-password/);
   assert.match(epic, /login-error/);
   assert.match(epic, /Remember me/);
-  assert.match(epic, /login_hero_desktop\.webp/);
-  assert.match(epic, /login_hero_mobile\.webp/);
+  assert.match(epic, /signin_bg_dark\.jpg/);
+  assert.match(epic, /signin_bg_light\.jpg/);
+  assert.match(epic, /contentFit="cover"/);
+  assert.match(epic, /contentPosition="center"/);
+  assert.match(epic, /AppearanceToggle/);
+  assert.match(epic, /resolved === "light"/);
   assert.match(tonight, /signOut/);
   assert.match(tonight, /\/login/);
   assert.match(profile, /signOut/);

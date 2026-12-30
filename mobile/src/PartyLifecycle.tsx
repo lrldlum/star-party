@@ -8,6 +8,7 @@ import { PartyRecapCard } from "./PartyRecapCard";
 import { formatPartyTime } from "./partyTime";
 import { colors, font, isDesktopStarboard } from "./theme";
 import { themedSheet } from "./themedStyles";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 
 type Choice = { id: number; name: string; selected?: boolean };
 
@@ -147,7 +148,7 @@ export function PartyLifecycle({ party, onChanged }: { party: PartyLike; onChang
         </Pressable>
       ) : null}
       {error ? <Text style={[styles.muted, { color: tone.accent }]} testID="lifecycle-error">{error}</Text> : null}
-      <Modal visible={confirming} transparent animationType="fade" onRequestClose={() => setConfirming(false)}>
+      <Modal visible={confirming} transparent animationType="fade" onRequestClose={() => setConfirming(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <View style={styles.scrim}>
           <View style={[styles.dialog, { backgroundColor: tone.panel, borderColor: tone.line }]} testID="close-confirm">
             <Text style={[styles.label, { color: tone.ink }]}>Close this party?</Text>

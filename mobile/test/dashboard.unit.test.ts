@@ -6,11 +6,13 @@ import { dashboardState, exposureLine, formatChatTime, goalFields, goalLabel, li
 
 const NOW = new Date("2026-12-06T20:00:00Z");
 
-function rig(partial: TelemetryPayload["array"][number]): TelemetryPayload["array"][number] {
+type TelemetryRow = NonNullable<TelemetryPayload["array"]>[number];
+
+function rig(partial: TelemetryRow): TelemetryRow {
   return { member_id: partial.name, name: partial.name, host: false, target: "M42", filter: "L", exposure_s: 60, upload_state: "accepted", upload_progress: null, queued_count: 0, ...partial };
 }
 
-function payload(rows: TelemetryPayload["array"], extra: Partial<TelemetryPayload> = {}): TelemetryPayload {
+function payload(rows: TelemetryRow[], extra: Partial<TelemetryPayload> = {}): TelemetryPayload & { array: TelemetryRow[] } {
   return {
     live: rows.some((row) => row.status !== "offline"),
     party: { name: "Orion", target: "M42", live: true, status: "open" },
@@ -121,8 +123,9 @@ test("Dashboard is the first Live View tab and Histogram sits in the more menu",
   assert.match(room, /useState<"dashboard" \| "frames" \| "timeline">\("dashboard"\)/);
   assert.match(room, /label="Histogram"/);
   assert.match(room, /testID="open-histogram"/);
-  assert.match(room, /<DashboardPanel/);
-  assert.match(room, /<LiveTabs/);
+  assert.match(room, /testID="live-hud"/);
+  assert.match(room, /inspect-\$\{tab\}/);
+  assert.match(room, /Live Stack/);
   assert.doesNotMatch(room, /testID="tab-chat"/);
   assert.doesNotMatch(room, /live-tab-histogram/);
 });
@@ -132,7 +135,7 @@ test("the desktop shell keeps the a54ac1c Frames layout and the phone uses Phone
   const windows = fs.readFileSync(path.join(__dirname, "../src/StarboardLive.tsx"), "utf8");
   assert.match(room, /Platform\.OS === "web"/);
   assert.match(room, /<StarboardLive partyId=/);
-  const desktop = room.slice(room.indexOf("desktopShell ? ("), room.indexOf("<PhoneImmersive"));
+  const desktop = room.slice(room.indexOf("desktopShell || layout.isLandscape ? ("), room.indexOf("<PhoneImmersive"));
   assert.ok(desktop.length > 0, "desktop Frames branch is missing");
   assert.match(desktop, /\{stage\}/);
   assert.match(desktop, /\{chat\}/);

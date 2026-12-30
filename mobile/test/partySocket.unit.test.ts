@@ -47,7 +47,7 @@ test("a same-origin cookie session opens a socket and does not send an auth fram
     cookieSession: true,
     WebSocketImpl: FakeWS as any,
   };
-  const off = subscribeParty("9", { onOpen: () => {} }, deps);
+  const off = subscribeParty("9", { onMessage: () => {}, onOpen: () => {} }, deps);
   await new Promise((r) => setImmediate(r));
   assert.equal(FakeWS.all.length, 1);
   FakeWS.all[0].open();
