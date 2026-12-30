@@ -55,10 +55,22 @@ DESKTOP_STYLE = (
     NIGHT_IMAGE_FILTER +
     '<link id="starparty-desktop" rel="stylesheet" href="/static/starboard/starboard.css">'
     '<link id="sp-light-overrides" rel="stylesheet" href="/static/starboard/light_overrides.css">'
+    '<link id="sp-signin-map" rel="stylesheet" href="/static/starboard/signin_map.css">'
     '<meta name="starparty-desktop" content="desktop">'
     # The local host relays SMB for the ASIAIR connect/browse screens (host/core/smb_bridge.py).
     '<meta name="starparty-smb-bridge" content="same-origin">'
     '<script>window.__STARPARTY_DESKTOP__=true</script>'
+    # Packaged desktop sign-in must never show a loopback/debug server line.
+    '<script id="starparty-hide-loopback-server">(function(){'
+    'function hide(){try{'
+    'document.querySelectorAll(".sb-auth-card .sb-hint,.sb-login .sb-hint,[data-testid=server-disclosure]").forEach(function(el){'
+    'var t=String(el.textContent||"");'
+    'if(/server/i.test(t)&&/(127\\.0\\.0\\.1|localhost|\\[::1\\])/i.test(t)){el.style.display="none";el.setAttribute("hidden","");}'
+    '});'
+    '}catch(e){}}'
+    'hide();'
+    'try{new MutationObserver(hide).observe(document.documentElement,{childList:true,subtree:true,characterData:true});}catch(e){}'
+    '})();</script>'
     '<script>try{var m=document.cookie.match(/(?:^|; )st_boot=([^;]*)/);'
     'if(m&&m[1])localStorage.setItem("st_token",decodeURIComponent(m[1]));}catch(e){}</script>'
     # Full colour is the desktop default, day or night. Red is only the Profile switch.

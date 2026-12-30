@@ -3,7 +3,7 @@
 // One Windows app. The Python host is a hidden child of this process.
 // A second launch focuses this window. It does not start another Electron.
 
-const { app, BrowserWindow, dialog, ipcMain, session, Tray, Menu } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, session, Tray, Menu, protocol, net } = require("electron");
 const crypto = require("node:crypto");
 const fs = require("fs");
 const http = require("http");
@@ -13,6 +13,8 @@ const client = require("./client");
 const runtime = require("./runtime");
 const shell = require("./shell");
 const updaterHost = require("./updater-load").loadHost();
+const splashHost = require("./splash-load").loadHost();
+splashHost.registerScheme(protocol);
 
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 const install = runtime.installation(
@@ -34,6 +36,7 @@ let attached = false;
 let secret = "";
 let desktopOrigin = "";
 let updater = null;
+let splash = null;
 const connectState = { connected: false };
 
 function hostHome() {
@@ -273,6 +276,7 @@ async function signInAndConnect(port, desktopPort) {
     const signedIn = await sessionIsValid(desktopOrigin) || await sessionIsValid(origin);
     await win.loadURL(desktopOrigin + (signedIn ? "/" : "/login"));
     win.setTitle(install.name);
+    if (splash) await splash.noteHomeLoaded();
   }
 }
 
@@ -309,7 +313,7 @@ function createWindow() {
     minHeight: 640,
     title: install.name,
     icon: ICON,
-    backgroundColor: "#04080E",
+    backgroundColor: "#000000",
     ...shell.windowChrome(process.platform),
     webPreferences: {
       contextIsolation: true,
@@ -339,12 +343,12 @@ function createWindow() {
     let allowed = false;
     try {
       const parsed = new URL(url);
-      allowed = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+      allowed = parsed.protocol === "file:" || parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
     } catch { allowed = false; }
     if (!allowed) event.preventDefault();
   });
   win.on("closed", () => { win = null; });
-  win.loadFile(path.join(__dirname, "starting.html"));
+  if (splash) splash.attachWindow(win);
   if (updater) updater.attachWindow(win);
 }
 
@@ -355,6 +359,10 @@ async function boot() {
     return;
   }
   createWindow();
+  try {
+    if (splash) await splash.playLaunchIfNeeded(win);
+  } catch { /* never trap the window on the splash */ }
+  if (win) win.loadFile(path.join(__dirname, "starting.html"));
   try {
     secret = shell.ensureInstallSecret(app.getPath("userData"), fs);
   } catch {
@@ -468,6 +476,14 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
   app.whenReady().then(() => {
+    splash = splashHost.startSplash({
+      app,
+      ipcMain,
+      session,
+      protocol,
+      net,
+      userDataDir: app.getPath("userData"),
+    });
     if (process.argv.includes("--restore-host")) {
       const { dir, message } = lookupRuntime();
       const result = dir ? runtime.restoreHost(dir) : { ok: false, message };

@@ -2,7 +2,7 @@
 
 // Native macOS window. The Python host is a hidden child. No Terminal, no host key.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, protocol, net } = require("electron");
 const crypto = require("node:crypto");
 const fs = require("fs");
 const http = require("http");
@@ -13,6 +13,8 @@ const paths = require("./paths");
 const runtime = require("./runtime");
 const shell = require("./shell");
 const updaterHost = require("./updater-load").loadHost();
+const splashHost = require("./splash-load").loadHost();
+splashHost.registerScheme(protocol);
 
 const HOME = paths.homeDir(process.env, os.homedir());
 const plan = paths.isolationPlan(process.env, HOME);
@@ -28,6 +30,7 @@ let startedByUs = false;
 let secret = "";
 let desktopOrigin = "";
 let updater = null;
+let splash = null;
 const connectState = { connected: false };
 
 function readJson(file) {
@@ -215,6 +218,7 @@ async function signInAndConnect(port, desktopPort) {
     require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, desktopOrigin);
     await win.loadURL(desktopOrigin + "/");
     win.setTitle("Star Party");
+    if (splash) await splash.noteHomeLoaded();
   }
 }
 
@@ -233,7 +237,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: "Star Party",
-    backgroundColor: "#04080E",
+    backgroundColor: "#000000",
     ...shell.windowChrome(),
     webPreferences: {
       contextIsolation: true,
@@ -263,7 +267,7 @@ function createWindow() {
     }
   });
   win.on("closed", () => { win = null; });
-  win.loadFile(path.join(__dirname, "starting.html"));
+  if (splash) splash.attachWindow(win);
   if (updater) updater.attachWindow(win);
 }
 
@@ -284,6 +288,10 @@ async function boot() {
   fs.mkdirSync(paths.hostHome(process.env, HOME), { recursive: true });
   fs.mkdirSync(paths.hostLogs(process.env, HOME), { recursive: true });
   createWindow();
+  try {
+    if (splash) await splash.playLaunchIfNeeded(win);
+  } catch { /* never trap the window on the splash */ }
+  if (win) win.loadFile(path.join(__dirname, "starting.html"));
   try {
     secret = shell.ensureInstallSecret(app.getPath("userData"), fs);
   } catch {
@@ -355,6 +363,14 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", () => showWindow());
   app.whenReady().then(() => {
+    splash = splashHost.startSplash({
+      app,
+      ipcMain,
+      session,
+      protocol,
+      net,
+      userDataDir: app.getPath("userData"),
+    });
     updater = updaterHost.startUpdater({
       app,
       ipcMain,

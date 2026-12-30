@@ -1,0 +1,89 @@
+/* Desktop sign-in map. Injected only when the desktop shell asks for Starboard.
+   Light / Dark follow html.light-mode, html.dark-mode, and data-theme. Night stays dark. */
+
+html:has(.sb-home-login),
+html:has(.sb-home-login) body,
+html:has(.sb-home-login) #root,
+html:has(.sb-home-login) .sb-page.sb-home-login,
+html:has(.sb-home-login) .sb-home-login .sb-sky {
+  background-color: #07111b !important;
+  background-image: url("/static/starboard/signin_bg_dark.jpg") !important;
+  background-size: cover !important;
+  background-position: center center !important;
+  background-repeat: no-repeat !important;
+}
+
+html.light-mode:not(.night):has(.sb-home-login),
+html.light-mode:not(.night):has(.sb-home-login) body,
+html.light-mode:not(.night):has(.sb-home-login) #root,
+html.light-mode:not(.night):has(.sb-home-login) .sb-page.sb-home-login,
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-login .sb-sky,
+html[data-theme="light"]:not(.night):has(.sb-home-login),
+html[data-theme="light"]:not(.night):has(.sb-home-login) body,
+html[data-theme="light"]:not(.night):has(.sb-home-login) #root,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-page.sb-home-login,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-login .sb-sky {
+  background-color: #f4f7fb !important;
+  background-image: url("/static/starboard/signin_bg_light.jpg") !important;
+}
+
+html:has(.sb-home-login) .sb-sky-hero,
+html:has(.sb-home-login) .sb-sky-stars,
+html:has(.sb-home-login) .sb-sky-nebula {
+  display: none !important;
+}
+
+/* The later dashboard glow rule also matches .sb-home-hero and blurs the login copy. */
+html:has(.sb-home-login) .sb-home-login .sb-home-hero {
+  position: relative !important;
+  inset: auto !important;
+  height: auto !important;
+  max-width: 640px !important;
+  pointer-events: auto !important;
+  background: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+html:has(.sb-home-login) .sb-home-hero::before {
+  background: radial-gradient(ellipse at 38% 50%, rgba(4, 8, 14, 0.55) 0%, rgba(4, 8, 14, 0.32) 48%, rgba(4, 8, 14, 0.08) 72%, rgba(4, 8, 14, 0) 100%);
+}
+
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-hero,
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-hero h1,
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-hero p,
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-hero strong,
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-kicker,
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-pitch,
+html.light-mode:not(.night):has(.sb-home-login) .sb-login-copy,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-hero,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-hero h1,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-hero p,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-hero strong,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-kicker,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-pitch {
+  color: #1D1D1F !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72);
+}
+
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-kicker,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-kicker {
+  color: #0F766E !important;
+}
+
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-pitch,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-pitch {
+  color: #3A3A3C !important;
+}
+
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-hero::before,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-hero::before {
+  background: radial-gradient(ellipse at 38% 50%, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.42) 48%, rgba(255, 255, 255, 0.12) 72%, rgba(255, 255, 255, 0) 100%);
+}
+
+html.light-mode:not(.night):has(.sb-home-login) .sb-home-chips li,
+html[data-theme="light"]:not(.night):has(.sb-home-login) .sb-home-chips li {
+  color: #1D1D1F !important;
+  border-color: rgba(15, 118, 110, 0.35) !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+}

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Star Party</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+    #splash-intro { position: fixed; inset: 0; background: #000; cursor: pointer; }
+    video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; pointer-events: none; }
+    #splash-intro-skip {
+      position: absolute; right: 16px; bottom: 16px; z-index: 2;
+      min-height: 28px; padding: 0 12px; border-radius: 14px;
+      border: 1px solid rgba(255,255,255,0.28); background: rgba(0,0,0,0.38);
+      color: rgba(255,255,255,0.88); font: 600 12px/28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      cursor: pointer;
+    }
+    #splash-intro.fading { opacity: 0; transition: opacity 380ms ease; }
+  </style>
+</head>
+<body>
+  <div id="splash-intro" data-testid="splash-intro">
+    <video id="splash-intro-video" data-testid="splash-intro-video" src="splash-intro.mp4" muted playsinline autoplay></video>
+    <button id="splash-intro-skip" data-testid="splash-intro-skip" type="button" aria-label="Skip">Skip</button>
+  </div>
+  <script>
+    (function () {
+      var root = document.getElementById("splash-intro");
+      var video = document.getElementById("splash-intro-video");
+      var skip = document.getElementById("splash-intro-skip");
+      var done = false;
+      function dismiss(reason) {
+        if (done) return;
+        done = true;
+        try { video.pause(); } catch (e) {}
+        root.classList.add("fading");
+        setTimeout(function () {
+          try {
+            if (window.starparty && typeof window.starparty.splashDismiss === "function") {
+              window.starparty.splashDismiss(reason);
+            }
+          } catch (e) {}
+        }, 380);
+      }
+      root.addEventListener("click", function () { dismiss("skip"); });
+      skip.addEventListener("click", function (event) { event.stopPropagation(); dismiss("skip"); });
+      video.muted = true;
+      video.volume = 0;
+      video.addEventListener("ended", function () { dismiss("complete"); });
+      video.addEventListener("error", function () { dismiss("error"); });
+      var play = video.play();
+      if (play && play.catch) play.catch(function () { dismiss("error"); });
+      setTimeout(function () { dismiss("timeout"); }, 9500);
+    })();
+  </script>
+</body>
+</html>

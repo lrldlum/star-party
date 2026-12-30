@@ -32,6 +32,7 @@ import { hasValidSession } from "./session";
 import { webStorageKey } from "./storage/webProfile";
 import { ServerRow, useServerField } from "./v5/ServerRow";
 import { loginHeroUrl } from "./loginHero";
+import { loginServerHint } from "./loginServer";
 
 const HERO_DESKTOP = require("../assets/login/login_hero_desktop.webp");
 const HERO_MOBILE = require("../assets/login/login_hero_mobile.webp");
@@ -457,7 +458,7 @@ function WebEpic(props: {
           </button>
           {localHost ? <button className={mode === "signin" ? "sb-button sb-primary" : "sb-button"} type="button" data-testid="login-continue-host" disabled={busy} onClick={() => void continueOnThisComputer()}>Continue on this computer</button> : null}
         </form>
-        {!isSameOriginWeb() ? <p className="sb-hint">Server: {srv.server || "auto"}</p> : null}
+        {loginServerHint(srv.server, { sameOrigin: isSameOriginWeb(), desktopShell: isDesktopHostShell() }) ? <p className="sb-hint">Server: {loginServerHint(srv.server, { sameOrigin: isSameOriginWeb(), desktopShell: isDesktopHostShell() })}</p> : null}
       </section>
     </main>
   );

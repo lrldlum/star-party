@@ -49,6 +49,10 @@ rm -rf updater
 mkdir -p updater
 cp -R "$ROOT/packaging/desktop-update/." updater/
 rm -f updater/*.test.js
+rm -rf splash
+mkdir -p splash
+cp -R "$ROOT/packaging/desktop-splash/." splash/
+rm -f splash/*.test.js
 rm -rf win-unpacked-stage win-unpacked
 # Do not pass --icon: electron-packager's rcedit needs Wine on Linux.
 npx electron-packager . StarParty \

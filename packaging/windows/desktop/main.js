@@ -3,7 +3,7 @@
 // Local-host mode. The default Windows app entry is client-main.js.
 // STARPARTY_MODE=host loads this file. The client installer does not ship it.
 
-const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, session, net } = require("electron");
+const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, session, net, protocol } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -12,6 +12,8 @@ const runtime = require("./runtime");
 const shell = require("./shell");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 const updaterHost = require("./updater-load").loadHost();
+const splashHost = require("./splash-load").loadHost();
+splashHost.registerScheme(protocol);
 
 const ICON = path.join(__dirname, process.platform === "win32" ? "starparty_app.ico" : "starparty_app_icon.png");
 
@@ -22,6 +24,7 @@ let startedByUs = false;
 let quitting = false;
 let desktopOrigin = "";
 let updater = null;
+let splash = null;
 
 function hostHome() {
   if (process.env.STARPARTY_HOME) return process.env.STARPARTY_HOME;
@@ -274,7 +277,7 @@ function createWindow() {
     minHeight: 640,
     title: "Star Party",
     icon: ICON,
-    backgroundColor: "#04080E",
+    backgroundColor: "#000000",
     ...shell.windowChrome(process.platform),
     webPreferences: {
       contextIsolation: true,
@@ -307,7 +310,7 @@ function createWindow() {
       if (tray) tray.setToolTip(runtime.trayTooltip(startedByUs));
     }
   });
-  win.loadFile(path.join(__dirname, "starting.html"));
+  if (splash) splash.attachWindow(win);
   if (updater) updater.attachWindow(win);
 }
 
@@ -334,6 +337,10 @@ function createTray() {
 async function boot() {
   createWindow();
   try {
+    if (splash) await splash.playLaunchIfNeeded(win);
+  } catch { /* never trap the window on the splash */ }
+  if (win) win.loadFile(path.join(__dirname, "starting.html"));
+  try {
     const port = await ensureHost();
     const origin = "http://127.0.0.1:" + port;
     desktopOrigin = origin;
@@ -342,6 +349,7 @@ async function boot() {
     require("./calibration-picker").bindCalibrationPicker(ipcMain, dialog, win, origin);
     await win.loadURL(origin + "/login");
     win.setTitle("Star Party");
+    if (splash) await splash.noteHomeLoaded();
   } catch {
     if (!quitting) {
       quitting = true;
@@ -356,6 +364,14 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", () => { if (win) { win.show(); win.focus(); } });
   app.whenReady().then(() => {
+    splash = splashHost.startSplash({
+      app,
+      ipcMain,
+      session,
+      protocol,
+      net,
+      userDataDir: app.getPath("userData"),
+    });
     try {
       updater = updaterHost.startUpdater({
         app,

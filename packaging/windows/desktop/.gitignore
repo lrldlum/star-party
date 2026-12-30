@@ -1,5 +1,6 @@
 node_modules/
 updater/
+splash/
 win-unpacked/
 win-unpacked-stage/
 client-unpacked/
