@@ -1,14 +1,16 @@
-// First-launch landscape splash: full-bleed muted video, tap/Skip to dismiss, fade into the app.
+// Landscape splash overlay: first launch, 30+ minute idle resume, and post-sign-out replay.
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as SplashScreen from "expo-splash-screen";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isDesktopHostShell } from "./hosting";
 import {
-  SPLASH_FADE_MS, SPLASH_TIMEOUT_MS, beginSplashFade, finishSplashIntro, nativeSplashStore,
-  readSplashSeen, startSplashIntro, webSplashStore, writeSplashSeen, type SplashDismissReason, type SplashIntroState,
+  SPLASH_ACTIVE_TICK_MS, SPLASH_FADE_MS, SPLASH_TIMEOUT_MS, beginSplashFade, finishSplashIntro,
+  readSplashAfterSignOut, readSplashReplayState, shouldReplaySplash, splashStores, startSplashIntro,
+  subscribeSplashSignIn, writeSplashAfterSignOut, writeSplashLastActive, writeSplashSeen,
+  type SplashDismissReason, type SplashIntroState,
 } from "./splashIntro";
 
 const SPLASH_VIDEO = require("../assets/splash-intro.mp4");
@@ -37,6 +39,7 @@ function SplashIntroPlayer({ onDismiss, paused }: { onDismiss: (reason: SplashDi
       player.muted = true;
       player.volume = 0;
       player.audioMixingMode = "mixWithOthers";
+      player.currentTime = 0;
       player.play();
     } catch {
       onDismiss("error");
@@ -93,13 +96,20 @@ function SplashIntroPlayer({ onDismiss, paused }: { onDismiss: (reason: SplashDi
 
 export function SplashIntroOverlay() {
   const [ready, setReady] = useState(false);
+  const [playId, setPlayId] = useState(0);
   const [state, setState] = useState<SplashIntroState>(() => startSplashIntro(false));
   const fading = useRef(false);
+  const visibleRef = useRef(false);
+  const deciding = useRef(false);
   const opacity = useRef(new Animated.Value(1)).current;
   const fadeRef = useRef<Animated.CompositeAnimation | null>(null);
+  const appState = useRef<AppStateStatus>((AppState.currentState ?? "active") as AppStateStatus);
 
-  const persistAndHideNative = useCallback(() => {
-    void writeSplashSeen([nativeSplashStore(), webSplashStore()]);
+  const persistPlayback = useCallback(() => {
+    const stores = splashStores();
+    void writeSplashSeen(stores);
+    void writeSplashAfterSignOut(stores, false);
+    void writeSplashLastActive(stores, Date.now());
     hideNativeSplash();
   }, []);
 
@@ -107,39 +117,90 @@ export function SplashIntroOverlay() {
     setState((current) => beginSplashFade(current, reason));
   }, []);
 
-  useEffect(() => {
-    let alive = true;
+  const showSplash = useCallback(() => {
+    if (visibleRef.current) return;
+    visibleRef.current = true;
+    fading.current = false;
+    opacity.setValue(1);
+    setPlayId((id) => id + 1);
+    setState(startSplashIntro(false));
+  }, [opacity]);
+
+  const evaluateReplay = useCallback(async (cold: boolean) => {
     if (isDesktopHostShell()) {
+      visibleRef.current = false;
       setState(startSplashIntro(true));
       setReady(true);
       hideNativeSplash();
       return;
     }
-    void readSplashSeen([
-      Platform.OS === "web" ? webSplashStore() : nativeSplashStore(),
-      webSplashStore(),
-    ]).then((seen) => {
-      if (!alive) return;
-      setState(startSplashIntro(seen));
+    if (deciding.current || visibleRef.current) return;
+    deciding.current = true;
+    try {
+      const stores = splashStores();
+      const snapshot = await readSplashReplayState(stores);
+      if (shouldReplaySplash(snapshot)) {
+        showSplash();
+      } else {
+        visibleRef.current = false;
+        setState(startSplashIntro(true));
+        hideNativeSplash();
+        void writeSplashLastActive(stores, Date.now());
+      }
       setReady(true);
-      if (seen) hideNativeSplash();
-    }).catch(() => {
-      if (!alive) return;
-      setState(startSplashIntro(false));
+    } catch {
+      if (cold) showSplash();
       setReady(true);
+    } finally {
+      deciding.current = false;
+    }
+  }, [showSplash]);
+
+  useEffect(() => {
+    void evaluateReplay(true);
+  }, [evaluateReplay]);
+
+  useEffect(() => {
+    const stores = splashStores();
+    const tick = () => {
+      if (AppState.currentState === "active" && !visibleRef.current) {
+        void writeSplashLastActive(stores, Date.now());
+      }
+    };
+    const interval = setInterval(tick, SPLASH_ACTIVE_TICK_MS);
+    const sub = AppState.addEventListener("change", (next) => {
+      const prev = appState.current;
+      appState.current = next;
+      if (next === "background" || next === "inactive") {
+        void writeSplashLastActive(stores, Date.now());
+        return;
+      }
+      if (next === "active" && prev !== "active") {
+        void evaluateReplay(false);
+      }
     });
-    return () => { alive = false; };
-  }, []);
+    return () => {
+      clearInterval(interval);
+      sub.remove();
+    };
+  }, [evaluateReplay]);
+
+  useEffect(() => subscribeSplashSignIn(() => {
+    void readSplashAfterSignOut(splashStores()).then((pending) => {
+      if (pending) showSplash();
+    }).catch(() => {});
+  }), [showSplash]);
 
   useEffect(() => {
     if (!state.fading || fading.current) return;
     fading.current = true;
-    persistAndHideNative();
+    persistPlayback();
     fadeRef.current = Animated.timing(opacity, { toValue: 0, duration: SPLASH_FADE_MS, useNativeDriver: true });
     fadeRef.current.start(() => {
+      visibleRef.current = false;
       setState((current) => finishSplashIntro(current));
     });
-  }, [state.fading, opacity, persistAndHideNative]);
+  }, [state.fading, opacity, persistPlayback]);
 
   useEffect(() => () => { fadeRef.current?.stop(); }, []);
 
@@ -150,7 +211,7 @@ export function SplashIntroOverlay() {
 
   return (
     <Animated.View style={[FILL, { backgroundColor: "#000000", zIndex: 100, opacity }]} testID="splash-intro" pointerEvents="auto">
-      <SplashIntroPlayer onDismiss={dismiss} paused={state.fading} />
+      <SplashIntroPlayer key={playId} onDismiss={dismiss} paused={state.fading} />
     </Animated.View>
   );
 }

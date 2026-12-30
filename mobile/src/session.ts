@@ -1,4 +1,5 @@
 import { api, ApiError, clearTokenPersistence, getToken, setToken } from "./api";
+import { markSplashAfterSignOut } from "./splashIntro";
 
 function clearBrowserSession() {
   try {
@@ -34,6 +35,7 @@ export async function signOut(): Promise<void> {
   try { await api("/api/auth/logout", { method: "POST" }); } catch { /* still clear local state */ }
   try { await setToken(null); } catch { /* kept in memory by setToken */ }
   clearBrowserSession();
+  try { await markSplashAfterSignOut(); } catch { /* splash replay is optional */ }
 }
 
 export async function restoreTokenFromCookie(): Promise<void> {

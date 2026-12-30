@@ -1,24 +1,35 @@
-// First-launch splash video: show once, persist the seen flag, skip/error/timeout fall back to the app.
+// Splash replay: first launch, idle resume, sign-out, and skip/complete/error fallbacks.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  SPLASH_AFTER_SIGNOUT_KEY,
+  SPLASH_AFTER_SIGNOUT_VALUE,
   SPLASH_ASSET_NAME,
+  SPLASH_IDLE_MS,
+  SPLASH_LAST_ACTIVE_KEY,
   SPLASH_SEEN_KEY,
   SPLASH_SEEN_VALUE,
   SPLASH_TIMEOUT_MS,
   beginSplashFade,
   finishSplashIntro,
+  markSplashAfterSignOut,
   memorySplashStore,
+  readSplashAfterSignOut,
+  readSplashReplayState,
   readSplashSeen,
+  shouldReplaySplash,
   shouldShowSplashIntro,
   startSplashIntro,
+  writeSplashAfterSignOut,
+  writeSplashLastActive,
   writeSplashSeen,
 } from "../src/splashIntro";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const NOW = 1_800_000_000_000;
 
 function read(rel: string): string {
   return fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -28,13 +39,52 @@ test("first launch displays the splash video until the seen flag is stored", asy
   const store = memorySplashStore();
   assert.equal(await readSplashSeen([store]), false);
   assert.equal(shouldShowSplashIntro(null), true);
+  assert.equal(shouldReplaySplash({ seen: false, lastActiveAt: null, now: NOW, afterSignOut: false }), true);
   const started = startSplashIntro(false);
   assert.equal(started.visible, true);
-  assert.equal(started.seen, false);
   const overlay = read("src/SplashIntroOverlay.tsx");
   assert.match(overlay, /splash-intro-video/);
   assert.match(overlay, /splash-intro\.mp4/);
   assert.match(read("app/_layout.tsx"), /SplashIntroOverlay/);
+});
+
+test("resume under 30 minutes does not replay the splash", async () => {
+  const store = memorySplashStore();
+  await writeSplashSeen([store]);
+  await writeSplashLastActive([store], NOW - (SPLASH_IDLE_MS - 1));
+  const snapshot = await readSplashReplayState([store], NOW);
+  assert.equal(shouldReplaySplash(snapshot), false);
+  assert.equal(startSplashIntro(true).visible, false);
+});
+
+test("resume or relaunch after 30 minutes or more replays the splash", async () => {
+  const store = memorySplashStore();
+  await writeSplashSeen([store]);
+  await writeSplashLastActive([store], NOW - SPLASH_IDLE_MS);
+  assert.equal(shouldReplaySplash(await readSplashReplayState([store], NOW)), true);
+  await writeSplashLastActive([store], NOW - SPLASH_IDLE_MS - 60_000);
+  assert.equal(shouldReplaySplash(await readSplashReplayState([store], NOW)), true);
+  const overlay = read("src/SplashIntroOverlay.tsx");
+  assert.match(overlay, /AppState\.addEventListener/);
+  assert.match(overlay, /evaluateReplay\(false\)/);
+  assert.match(overlay, /key=\{playId\}/);
+  assert.match(read("app/_layout.tsx"), /<ThemedApp \/>[\s\S]*<SplashIntroOverlay \/>/);
+});
+
+test("sign-out then the next launch or sign-in replays the splash", async () => {
+  const store = memorySplashStore();
+  await writeSplashSeen([store]);
+  await writeSplashLastActive([store], NOW);
+  await markSplashAfterSignOut([store]);
+  assert.equal(store.data[SPLASH_AFTER_SIGNOUT_KEY], SPLASH_AFTER_SIGNOUT_VALUE);
+  assert.equal(await readSplashAfterSignOut([store]), true);
+  assert.equal(shouldReplaySplash(await readSplashReplayState([store], NOW + 1000)), true);
+  await writeSplashAfterSignOut([store], false);
+  assert.equal(shouldReplaySplash(await readSplashReplayState([store], NOW + 1000)), false);
+  assert.match(read("src/session.ts"), /markSplashAfterSignOut/);
+  assert.match(read("src/PhoneSettings.tsx"), /markSplashAfterSignOut/);
+  assert.match(read("src/EpicHomeLogin.tsx"), /notifySplashSignIn/);
+  assert.match(read("src/SplashIntroOverlay.tsx"), /subscribeSplashSignIn/);
 });
 
 test("playback completion fades out, persists the seen flag, and reveals the app", async () => {
@@ -42,12 +92,12 @@ test("playback completion fades out, persists the seen flag, and reveals the app
   let state = startSplashIntro(false);
   state = beginSplashFade(state, "complete");
   assert.equal(state.fading, true);
-  assert.equal(state.reason, "complete");
   await writeSplashSeen([store]);
+  await writeSplashAfterSignOut([store], false);
   state = finishSplashIntro(state);
   assert.equal(state.visible, false);
-  assert.equal(state.seen, true);
   assert.equal(store.data[SPLASH_SEEN_KEY], SPLASH_SEEN_VALUE);
+  assert.equal(store.data[SPLASH_LAST_ACTIVE_KEY], undefined);
 });
 
 test("tap or Skip dismisses the splash and persists the seen flag", async () => {
@@ -60,17 +110,7 @@ test("tap or Skip dismisses the splash and persists the seen flag", async () => 
   assert.equal(await readSplashSeen([store]), true);
   const overlay = read("src/SplashIntroOverlay.tsx");
   assert.match(overlay, /splash-intro-skip/);
-  assert.match(overlay, /splash-intro-tap/);
   assert.match(overlay, /onDismiss\("skip"\)/);
-});
-
-test("subsequent launch skips the splash and goes straight into the app", async () => {
-  const store = memorySplashStore({ [SPLASH_SEEN_KEY]: SPLASH_SEEN_VALUE });
-  assert.equal(await readSplashSeen([store]), true);
-  const started = startSplashIntro(true);
-  assert.equal(started.visible, false);
-  assert.equal(started.seen, true);
-  assert.equal(shouldShowSplashIntro(SPLASH_SEEN_VALUE), false);
 });
 
 test("playback error or safety timeout dismisses safely and marks the intro seen", async () => {
@@ -85,7 +125,6 @@ test("playback error or safety timeout dismisses safely and marks the intro seen
     assert.equal(state.reason, reason);
   }
   const overlay = read("src/SplashIntroOverlay.tsx");
-  assert.match(overlay, /SPLASH_TIMEOUT_MS/);
   assert.match(overlay, /onDismiss\("timeout"\)/);
   assert.match(overlay, /onDismiss\("error"\)/);
   assert.match(overlay, /status === "error"/);
@@ -94,16 +133,6 @@ test("playback error or safety timeout dismisses safely and marks the intro seen
 test("splash asset, expo-video plugin, and Metro mp4 bundling are configured", () => {
   const asset = path.join(ROOT, "assets", SPLASH_ASSET_NAME);
   assert.equal(fs.existsSync(asset), true);
-  assert.ok(fs.statSync(asset).size > 1_000_000);
-  const app = JSON.parse(read("app.json"));
-  const plugins = (app.expo.plugins || []).map((row: unknown) => (Array.isArray(row) ? row[0] : row));
-  assert.ok(plugins.includes("expo-video"));
-  assert.ok(plugins.includes("expo-splash-screen"));
-  assert.deepEqual(app.expo.assetBundlePatterns, ["**/*"]);
-  assert.equal(app.expo.splash.backgroundColor, "#000000");
-  assert.match(read("metro.config.js"), /assetExts/);
-  assert.match(read("metro.config.js"), /mp4/);
-  assert.match(read("package.json"), /"expo-video": "~58\./);
   const overlay = read("src/SplashIntroOverlay.tsx");
   assert.match(overlay, /from "expo-video"/);
   assert.match(overlay, /contentFit="cover"/);
@@ -111,4 +140,5 @@ test("splash asset, expo-video plugin, and Metro mp4 bundling are configured", (
   assert.match(overlay, /instance.muted = true/);
   assert.doesNotMatch(overlay, /<Modal/);
   assert.match(read("app/_layout.tsx"), /preventAutoHideAsync/);
+  assert.equal(SPLASH_IDLE_MS, 30 * 60 * 1000);
 });

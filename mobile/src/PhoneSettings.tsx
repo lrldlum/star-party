@@ -10,6 +10,7 @@ import { readArrivalMuted, writeArrivalMuted } from "./subArrival";
 import { saveObservingLocation } from "./observingLocation";
 import { clearForecastCache } from "./skyForecast";
 import { AppearanceSegmented } from "./Appearance";
+import { markSplashAfterSignOut } from "./splashIntro";
 import { useNightMode } from "./NightMode";
 import { themedSheet } from "./themedStyles";
 
@@ -98,6 +99,7 @@ function PhoneSettings() {
   async function signOut() {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     await setToken(null);
+    try { await markSplashAfterSignOut(); } catch { /* splash replay is optional */ }
     router.replace("/");
   }
 

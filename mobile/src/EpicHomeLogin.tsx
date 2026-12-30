@@ -32,6 +32,7 @@ import { hasValidSession } from "./session";
 import { webStorageKey } from "./storage/webProfile";
 import { ServerRow, useServerField } from "./v5/ServerRow";
 import { loginHeroUrl } from "./loginHero";
+import { notifySplashSignIn } from "./splashIntro";
 import { themedSheet } from "./themedStyles";
 import { colors } from "./theme";
 
@@ -235,6 +236,7 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
       setTokenPersistence(mode === "signin" ? remember : true);
       try { await setToken(payload.token); } catch { /* kept in memory by setToken */ }
       if (mode === "signin") await persistRemember();
+      notifySplashSignIn();
       router.replace(afterAuthPath(next));
     } catch (err) {
       setError(err instanceof Error ? err.message : mode === "signin" ? "Could not sign in." : "Could not create the account.");
@@ -250,6 +252,7 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
       const payload = await api("/api/auth/desktop", { method: "POST", body: JSON.stringify({}) });
       setTokenPersistence(true);
       try { await setToken(payload.token); } catch { /* kept in memory */ }
+      notifySplashSignIn();
       router.replace(afterAuthPath(next));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not continue on this computer.");
