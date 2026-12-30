@@ -29,4 +29,7 @@ contextBridge.exposeInMainWorld("starparty", {
     ipcRenderer.on("starparty-update-state", fn);
     return () => ipcRenderer.removeListener("starparty-update-state", fn);
   },
+  splashDismiss(reason) {
+    ipcRenderer.send("starparty-splash-dismiss", String(reason || "skip"));
+  },
 });

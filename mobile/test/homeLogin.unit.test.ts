@@ -12,6 +12,7 @@ import {
   signupPasswordError,
 } from "../src/authForm";
 import { loginHeroPath, loginHeroUrl } from "../src/loginHero";
+import { loginServerHint } from "../src/loginServer";
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 
@@ -56,6 +57,16 @@ test("Welcome, Login, and Create Account share the epic Home + Login screen", ()
   assert.match(tonight, /signOut/);
   assert.match(tonight, /\/login/);
   assert.match(profile, /signOut/);
+});
+
+test("packaged desktop sign-in hides loopback server lines", () => {
+  assert.equal(loginServerHint("http://127.0.0.1:8741", { desktopShell: true }), null);
+  assert.equal(loginServerHint("http://localhost:8741", { desktopShell: true }), null);
+  assert.equal(loginServerHint("https://app.polaroystarparty.com", { desktopShell: true }), "https://app.polaroystarparty.com");
+  assert.equal(loginServerHint("http://127.0.0.1:8741", { desktopShell: false }), "http://127.0.0.1:8741");
+  const epic = fs.readFileSync(path.join(HERE, "../src/EpicHomeLogin.tsx"), "utf8");
+  assert.match(epic, /loginServerHint/);
+  assert.doesNotMatch(epic, /Server: \{srv\.server \|\| "auto"\}/);
 });
 
 test("desktop launch opens login when no session is present", () => {

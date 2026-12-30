@@ -45,6 +45,8 @@ test("staged overlay bytes match the current tree", () => {
 test("the build stages the overlay and does not ship a saved bundle hash", () => {
   const sh = fs.readFileSync(path.join(HERE, "build_installer.sh"), "utf8");
   assert.match(sh, /node overlay\.js/);
+  assert.match(sh, /desktop-splash/);
+  assert.match(sh, /splash-intro|desktop-splash/);
   assert.equal(sh.includes("e5fc179a47aabd4d121f6576a0458322"), false);
   const tracked = execFileSync("git", ["ls-files", "packaging/windows/desktop/overlay"], {
     cwd: REPO,

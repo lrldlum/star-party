@@ -45,6 +45,9 @@ def test_build_script_covers_both_architectures() -> None:
     assert "electron-packager" in text
     assert "packaging/desktop-update" in text
     assert "updater" in text
+    assert "packaging/desktop-splash" in text
+    assert "splash-intro.mp4" in (HERE.parents[1] / "desktop-splash" / "splash-intro.mp4").name
+    assert (HERE.parents[1] / "desktop-splash" / "splash-intro.mp4").is_file()
     assert "PYTHONDONTWRITEBYTECODE" in text or "compileall" in text
     assert "compileall" in text
     assert "compileall -q" in text

@@ -35,7 +35,13 @@ fi
 STAGE="$HERE/client-stage"
 rm -rf "$STAGE" client-unpacked
 mkdir -p "$STAGE"
-cp client.js client-main.js client-preload.js preload.js calibration-picker.js shell.js runtime.js overlay.js starparty_app.ico starparty_app_icon.png starparty.ico starparty.png "$STAGE/"
+cp client.js client-main.js client-preload.js preload.js calibration-picker.js shell.js runtime.js overlay.js updater-load.js splash-load.js starting.html starparty_app.ico starparty_app_icon.png starparty.ico starparty.png "$STAGE/"
+mkdir -p "$STAGE/splash"
+cp -R "$ROOT/packaging/desktop-splash/." "$STAGE/splash/"
+rm -f "$STAGE/splash/"*.test.js
+mkdir -p "$STAGE/updater"
+cp -R "$ROOT/packaging/desktop-update/." "$STAGE/updater/"
+rm -f "$STAGE/updater/"*.test.js
 node overlay.js "$ROOT" "$STAGE/overlay"
 bash stage_calibration_deps.sh "$STAGE/overlay"
 mkdir -p "$STAGE/webapp"

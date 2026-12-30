@@ -1,5 +1,6 @@
 node_modules/
 updater/
+splash/
 out/
 dist/
 runtime-stage/

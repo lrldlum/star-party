@@ -117,6 +117,8 @@ def test_windows_desktop_and_installer_wire_the_upgraded_icons() -> None:
         assert "$INSTDIR\\starparty.ico" not in text
     build = (HERE / "build_installer.sh").read_text(encoding="utf-8")
     client_build = (HERE / "build_client.sh").read_text(encoding="utf-8")
+    assert "desktop-splash" in build
+    assert "desktop-splash" in client_build
     for text in (build, client_build):
         assert "starparty_app.ico" in text
         assert "starparty_app_icon.png" in text

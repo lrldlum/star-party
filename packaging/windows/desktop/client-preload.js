@@ -11,4 +11,7 @@ contextBridge.exposeInMainWorld("starparty", {
     ipcRenderer.on("sp-tcp", fn);
     return () => ipcRenderer.removeListener("sp-tcp", fn);
   },
+  splashDismiss(reason) {
+    ipcRenderer.send("starparty-splash-dismiss", String(reason || "skip"));
+  },
 });

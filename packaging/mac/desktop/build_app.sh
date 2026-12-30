@@ -134,6 +134,11 @@ mkdir -p "$HERE/updater"
 cp -R "$ROOT/packaging/desktop-update/." "$HERE/updater/"
 rm -f "$HERE/updater/"*.test.js
 
+rm -rf "$HERE/splash"
+mkdir -p "$HERE/splash"
+cp -R "$ROOT/packaging/desktop-splash/." "$HERE/splash/"
+rm -f "$HERE/splash/"*.test.js
+
 PACK_ARCH="$ARCH"
 
 (cd "$HERE" && npx electron-packager . "Star Party" \
