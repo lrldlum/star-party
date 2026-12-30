@@ -31,13 +31,28 @@ import { isDesktopHostShell } from "./hosting";
 import { hasValidSession } from "./session";
 import { webStorageKey } from "./storage/webProfile";
 import { ServerRow, useServerField } from "./v5/ServerRow";
-import { loginHeroUrl } from "./loginHero";
 import { notifySplashSignIn } from "./splashIntro";
 import { themedSheet } from "./themedStyles";
 import { colors } from "./theme";
+import { AppearanceToggle, useAppearance } from "./Appearance";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const HERO_DESKTOP = require("../assets/login/login_hero_desktop.webp");
-const HERO_MOBILE = require("../assets/login/login_hero_mobile.webp");
+const SIGNIN_BG_DARK = require("../assets/login/signin_bg_dark.jpg");
+const SIGNIN_BG_LIGHT = require("../assets/login/signin_bg_light.jpg");
+
+function assetUri(mod: unknown): string {
+  if (typeof mod === "string") return mod;
+  if (mod && typeof mod === "object") {
+    const uri = (mod as { uri?: unknown; default?: unknown }).uri ?? (mod as { default?: unknown }).default;
+    if (typeof uri === "string") return uri;
+  }
+  try {
+    const resolve = (Image as { resolveAssetSource?: (source: unknown) => { uri?: string } | undefined }).resolveAssetSource;
+    return resolve?.(mod)?.uri || "";
+  } catch {
+    return "";
+  }
+}
 
 const ICON = require("../assets/icon.png");
 const HEADLINE = "One sky. Many telescopes.";
@@ -75,7 +90,7 @@ function hostModeServer() {
   }
 }
 
-function ensureStarboardCss() {
+function ensureStarboardCss(lightOverride?: boolean) {
   if (Platform.OS !== "web") return;
   try {
     const doc = document;
@@ -90,7 +105,7 @@ function ensureStarboardCss() {
     if (!isDesktopHostShell()) {
       const style = (doc.getElementById("starparty-phone-apple-css") as HTMLStyleElement | null) || doc.createElement("style");
       style.id = "starparty-phone-apple-css";
-      const light = (() => {
+      const light = lightOverride ?? (() => {
         try {
           const night = localStorage.getItem("sp-night") === "1";
           const pref = localStorage.getItem("sp-appearance") || "system";
@@ -101,8 +116,8 @@ function ensureStarboardCss() {
       const layout = [
         "html,body,#root{height:100%;margin:0}",
         ".sb-home-login{min-height:100%;display:grid;grid-template-columns:1.1fr .9fr;align-items:stretch;position:relative;overflow:auto}",
-        ".sb-sky{position:absolute;inset:0;z-index:0;overflow:hidden}",
-        ".sb-sky-hero,.sb-sky-hero img{width:100%;height:100%;object-fit:cover;display:block}",
+        ".sb-sky{position:absolute;top:0;right:0;bottom:0;left:0;z-index:0;overflow:hidden;opacity:1}",
+        ".sb-sky-hero,.sb-sky-hero img,.sb-sky-hero picture{width:100%;height:100%;object-fit:cover;object-position:center;display:block}",
         ".sb-home-hero,.sb-auth-card{position:relative;z-index:1;padding:20px 24px}",
         ".sb-home-hero h1{font-size:28px;line-height:34px;margin:8px 0}",
         ".sb-home-chips{display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:12px 0 0;list-style:none}",
@@ -116,19 +131,22 @@ function ensureStarboardCss() {
         "@media (orientation:portrait){.sb-home-login{grid-template-columns:1fr}}",
       ];
       style.textContent = (light ? [
-        "html,body,.sb-page,.sb-login,.sb-home-login{background:#FFFFFF!important;color:#1D1D1F!important}",
+        "html,body,.sb-page,.sb-login,.sb-home-login{background:#F4F7FA!important;color:#1D1D1F!important}",
         ".sb-home-hero,.sb-home-hero h1,.sb-home-pitch,.sb-home-kicker,.sb-brand,.sb-home-chips li,.sb-auth-card,label,.sb-hint,.sb-login-options{color:#1D1D1F!important}",
-        ".sb-sky{opacity:.18}",
-        ".sb-auth-card{background:#FFFFFF!important;border:1px solid rgba(0,0,0,.12)!important}",
+        ".sb-sky{opacity:1}",
+        ".sb-home-hero{background:rgba(255,255,255,.42);border-radius:18px}",
+        ".sb-auth-card{background:rgba(255,255,255,.92)!important;border:1px solid rgba(0,0,0,.12)!important}",
         ".sb-primary,.sb-button.sb-primary{background:#A8540C!important;color:#FFFFFF!important;border-radius:16px!important;min-height:32px!important;height:32px!important}",
         ".sb-button{border-radius:16px!important;color:#1D1D1F!important}",
         "[data-testid=auth-tab-signin].is-on,[data-testid=auth-tab-signup].is-on{background:#A8540C!important;color:#FFFFFF!important;border-radius:14px!important}",
         "[data-testid=login-forgot],.sb-browse,a{color:#A8540C!important}",
         "input,textarea{background:#FFFFFF!important;border-color:rgba(60,60,67,.28)!important;color:#1D1D1F!important}",
       ] : [
-        "html,body{background:#101216!important;color:#F5F5F7!important}",
+        "html,body,.sb-page,.sb-login,.sb-home-login{background:#071018!important;color:#F5F5F7!important}",
         ".sb-home-hero,.sb-auth-card,label{color:#F5F5F7!important}",
-        ".sb-auth-card{background:rgba(24,26,31,.88)!important}",
+        ".sb-sky{opacity:1}",
+        ".sb-home-hero{background:rgba(4,8,14,.38);border-radius:18px}",
+        ".sb-auth-card{background:rgba(14,21,32,.90)!important}",
         ".sb-primary,.sb-button.sb-primary{background:#F2A65E!important;color:#1a1208!important;border-radius:16px!important;min-height:32px!important;height:32px!important}",
         ".sb-button{border-radius:16px!important}",
         "[data-testid=auth-tab-signin].is-on,[data-testid=auth-tab-signup].is-on{background:#F2A65E!important;color:#1a1208!important;border-radius:14px!important}",
@@ -169,12 +187,15 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
   const portrait = height >= width;
   const hostMode = Platform.OS === "web" && hostModeServer();
   const canSignUp = !hostMode;
+  const { resolved } = useAppearance();
+  const insets = useSafeAreaInsets();
+  const light = resolved === "light";
   useEffect(() => {
     if (!canSignUp && mode === "signup") setMode("signin");
   }, [canSignUp, mode]);
   const rememberKey = webStorageKey("starboard-remembered-email");
 
-  useEffect(() => { ensureStarboardCss(); }, []);
+  useEffect(() => { ensureStarboardCss(light); }, [light]);
   useEffect(() => {
     void getServer().then((server) => setHeroBase(server)).catch(() => setHeroBase(""));
   }, []);
@@ -292,6 +313,7 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
         setHeroOk={setHeroOk}
         heroBase={heroBase}
         portrait={portrait}
+        light={light}
         submit={submit}
         continueOnThisComputer={continueOnThisComputer}
         srv={srv}
@@ -300,34 +322,36 @@ export function EpicHomeLogin({ initialMode = "signin" }: { initialMode?: Mode }
   }
 
   return (
-    <View style={styles.screen} testID={mode === "signup" ? "signup" : "login"}>
-      <View style={styles.starfield} pointerEvents="none" />
-      {/* Designer hero art is bundled, so native phones show it even before a server is reachable. */}
+    <View style={[styles.screen, { backgroundColor: light ? "#F4F7FA" : "#071018" }]} testID={mode === "signup" ? "signup" : "login"}>
       <ExpoImage
-        source={portrait || phone ? HERO_MOBILE : HERO_DESKTOP}
+        source={light ? SIGNIN_BG_LIGHT : SIGNIN_BG_DARK}
         contentFit="cover"
+        contentPosition="center"
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
+        testID="signin-map-bg"
       />
-      <View style={styles.nebula} pointerEvents="none" />
-      <View style={styles.heroScrim} pointerEvents="none" />
+      <View style={[styles.heroScrim, { backgroundColor: light ? "rgba(255,255,255,0.22)" : "rgba(3,8,16,0.18)" }]} pointerEvents="none" />
+      <View style={{ position: "absolute", top: Math.max(8, insets.top + 4), right: Math.max(12, insets.right + 8), zIndex: 2 }}>
+        <AppearanceToggle compact />
+      </View>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView contentContainerStyle={[styles.nativeScroll, compact && { paddingTop: 16 }]} keyboardShouldPersistTaps="handled">
-          <View style={styles.heroCopy}>
+        <ScrollView contentContainerStyle={[styles.nativeScroll, compact && { paddingTop: 16 }, { paddingLeft: Math.max(20, insets.left + 12), paddingRight: Math.max(20, insets.right + 12), paddingBottom: Math.max(32, insets.bottom + 16) }]} keyboardShouldPersistTaps="handled">
+          <View style={[styles.heroCopy, light && { backgroundColor: "rgba(255,255,255,0.55)" }]}>
           <View style={styles.brandRow}>
             <Image source={ICON} style={styles.icon} />
-            <Text style={styles.wordmark}>Polaroy Star Party</Text>
+            <Text style={[styles.wordmark, light && { color: "#1D1D1F" }]}>Polaroy Star Party</Text>
           </View>
           {!phone || height > 700 ? (
             <>
-              <Text style={styles.headline}>{HEADLINE}</Text>
-              <Text style={styles.pitch}>{PITCH}</Text>
+              <Text style={[styles.headline, light && { color: "#1D1D1F" }]}>{HEADLINE}</Text>
+              <Text style={[styles.pitch, light && { color: "#1D1D1F" }]}>{PITCH}</Text>
               <View style={styles.chips}>
-                {FEATURES.map((item) => <Text key={item} style={styles.chip}>{item}</Text>)}
+                {FEATURES.map((item) => <Text key={item} style={[styles.chip, light && { color: "#1D1D1F", backgroundColor: "rgba(255,255,255,0.78)", borderColor: "rgba(15,118,110,0.45)" }]}>{item}</Text>)}
               </View>
             </>
           ) : (
-            <Text style={styles.headline}>{HEADLINE}</Text>
+            <Text style={[styles.headline, light && { color: "#1D1D1F" }]}>{HEADLINE}</Text>
           )}
           </View>
           <View style={styles.card} testID="auth-card">
@@ -405,7 +429,7 @@ function WebEpic(props: {
   recovery: boolean; setRecovery(v: boolean): void;
   error: string; busy: boolean; canSignUp: boolean; localHost: boolean;
   heroOk: boolean; setHeroOk(v: boolean): void;
-  heroBase: string; portrait: boolean;
+  heroBase: string; portrait: boolean; light: boolean;
   submit(): Promise<void>; continueOnThisComputer(): Promise<void>;
   srv: ReturnType<typeof useServerField>;
 }) {
@@ -413,35 +437,25 @@ function WebEpic(props: {
     mode, setMode, identity, setIdentity, password, setPassword, name, setName, email, setEmail,
     confirm, setConfirm, consent, setConsent, remember, setRemember, visible, setVisible,
     recovery, setRecovery, error, busy, canSignUp, localHost, heroOk, setHeroOk, submit,
-    continueOnThisComputer, srv, heroBase, portrait,
+    continueOnThisComputer, srv, light,
   } = props;
-  const desktopHero = loginHeroUrl(heroBase || "", false);
-  const mobileHero = loginHeroUrl(heroBase || "", true);
+  const mapSrc = assetUri(light ? SIGNIN_BG_LIGHT : SIGNIN_BG_DARK);
   return (
     <main className={`sb-page sb-login sb-home-login${heroOk ? " sb-has-hero" : ""}`} data-testid={mode === "signup" ? "signup" : "login"}>
       <div className="sb-sky" aria-hidden="true">
-        <div className="sb-sky-stars" />
-        <div className="sb-sky-nebula" />
         <picture className="sb-sky-hero">
-          <source media="(max-width: 760px), (orientation: portrait)" srcSet={mobileHero} />
           <img
-            src={portrait ? mobileHero : desktopHero}
+            src={mapSrc}
             alt=""
             data-testid="login-hero"
+            style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center" }}
             onLoad={() => setHeroOk(true)}
-            onError={(e) => {
-              const img = e.currentTarget;
-              const fallback = portrait ? desktopHero : mobileHero;
-              if (img.dataset.fallback !== "1") {
-                img.dataset.fallback = "1";
-                img.src = fallback;
-                return;
-              }
-              setHeroOk(false);
-              img.remove();
-            }}
+            onError={() => { setHeroOk(false); }}
           />
         </picture>
+      </div>
+      <div style={{ position: "absolute", top: 10, right: 12, zIndex: 3 }}>
+        <AppearanceToggle compact />
       </div>
       <section className="sb-home-hero">
         <div className="sb-brand sb-home-brand">
