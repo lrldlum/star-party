@@ -4,22 +4,27 @@ import { hydrateLocalLocation, resolveObservingLocation, type ObservingLocation 
 import {
   formatForecast,
   moonIlluminationPercent,
+  moonPhaseCycle,
   parseOpenMeteo,
   parseSevenTimer,
   seeingArcsec,
   seeingFromWinds,
   transparencyPercent,
+  type MoonPhaseName,
 } from "./skyForecastMath";
+import { DEV_FORECAST_KEY, DEV_FORECAST_PRESETS, readDevForecastKey } from "./skyTileConfig";
 
 export {
   formatForecast,
   moonIlluminationPercent,
+  moonPhaseCycle,
   parseOpenMeteo,
   parseSevenTimer,
   seeingArcsec,
   seeingFromWinds,
   transparencyPercent,
 } from "./skyForecastMath";
+export type { MoonPhaseName } from "./skyForecastMath";
 
 export const FORECAST_CACHE_MS = 15 * 60 * 1000;
 
@@ -31,7 +36,40 @@ export type LiveForecast = {
   bortle: string;
   locationLabel: string;
   source: ObservingLocation["source"] | "none";
+  cloudPct: number | null;
+  moonPct: number;
+  moonCycle: number;
+  moonPhase: MoonPhaseName;
+  bortleNum: number | null;
 };
+
+function readStoredDevForecast(): string | null {
+  try {
+    return (globalThis as { localStorage?: { getItem(key: string): string | null } }).localStorage?.getItem(DEV_FORECAST_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function applyDevForecast(base: LiveForecast, search = "", stored: string | null = readStoredDevForecast()): LiveForecast {
+  const href = search || (typeof location !== "undefined" ? location.search : "");
+  const key = readDevForecastKey(href, stored);
+  if (!key) return base;
+  const preset = DEV_FORECAST_PRESETS[key];
+  return {
+    ...base,
+    ...formatForecast({
+      cloud: preset.cloud,
+      transparency: preset.transparency,
+      seeing: preset.seeing,
+      moon: preset.moonPct,
+      moonCycle: preset.moonCycle,
+      bortle: preset.bortle,
+      locationLabel: base.locationLabel,
+      source: base.source,
+    }),
+  };
+}
 
 type CacheRow = { at: number; key: string; value: LiveForecast };
 let cache: CacheRow | null = null;
@@ -62,12 +100,14 @@ export async function loadLiveForecast(opts: {
   now?: Date;
 } = {}): Promise<LiveForecast> {
   const fetchImpl = opts.fetchImpl || fetch;
-  const moon = moonIlluminationPercent(opts.now || new Date());
+  const now = opts.now || new Date();
+  const moon = moonIlluminationPercent(now);
+  const moonCycle = moonPhaseCycle(now);
   await hydrateLocalLocation();
   const location = await resolveObservingLocation({ user: opts.user, fetchImpl });
-  if (!location) return formatForecast({ moon, source: "none" });
+  if (!location) return applyDevForecast(formatForecast({ moon, moonCycle, source: "none" }));
   const key = cacheKey(location);
-  if (!opts.force && cache && cache.key === key && Date.now() - cache.at < FORECAST_CACHE_MS) return cache.value;
+  if (!opts.force && cache && cache.key === key && Date.now() - cache.at < FORECAST_CACHE_MS) return applyDevForecast(cache.value);
 
   let cloud: number | null = null;
   let transparency: string | null = null;
@@ -106,9 +146,9 @@ export async function loadLiveForecast(opts: {
     } catch { /* keep profile bortle if the lookup is down */ }
   }
 
-  const value = formatForecast({ cloud, transparency, seeing, moon, bortle, locationLabel: location.label, source: location.source });
+  const value = formatForecast({ cloud, transparency, seeing, moon, moonCycle, bortle, locationLabel: location.label, source: location.source });
   cache = { at: Date.now(), key, value };
-  return value;
+  return applyDevForecast(value);
 }
 
 export function clearForecastCache(): void {

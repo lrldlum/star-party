@@ -23,6 +23,8 @@ function Glyph({ kind, dim }: { kind: string; dim?: boolean }) {
       filter: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 3a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zm0 3.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z",
       mount: "M11 3.5h2v5.2l4.8 2.2-.8 1.8-4-1.8V20h-2v-8.1l-4 1.8-.8-1.8 4.8-2.2V3.5z",
       controller: "M5 6.5h14v11H5v-11zm2 2v7h10v-7H7zm2 2h2v3H9v-3zm4 0h2v3h-2v-3z",
+      computer: "M5 6.5h14v11H5v-11zm2 2v7h10v-7H7zm2 2h2v3H9v-3zm4 0h2v3h-2v-3z",
+      rotator: "M12 4a8 8 0 1 1-7.2 4.5M12 4l-2.4 2.2M12 4l2.2 2.4",
     };
     return unstable_createElement("svg", {
       width: 36, height: 36, viewBox: "0 0 24 24", fill: "none", stroke, strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
@@ -49,6 +51,7 @@ export function OpticalTrain({ slots, onPress }: { slots: TrainSlot[]; onPress: 
             accessibilityLabel={`${slot.title}: ${slot.line}`}
             testID={`optical-${slot.key}`}
           >
+            <Text style={styles.slotLabel} numberOfLines={1}>{slot.title}</Text>
             <Glyph kind={slot.key} dim={slot.dim} />
             <Text style={styles.caption} numberOfLines={1}>{slot.line}</Text>
             <Text style={styles.spec} numberOfLines={1}>{slot.spec}</Text>
@@ -69,6 +72,7 @@ const styles = themedSheet(() => ({
   slotWrap: { flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0 },
   connector: { width: 16, height: 2, backgroundColor: phone.teal, marginBottom: 28 },
   slot: { flex: 1, minWidth: 0, alignItems: "center", gap: 4 },
+  slotLabel: { color: phone.muted, fontFamily: font.sb, fontSize: 10, textAlign: "center" },
   caption: { color: phone.ink, fontFamily: font.sb, fontSize: 11, textAlign: "center" },
   spec: { color: phone.muted, fontFamily: font.r, fontSize: 10, textAlign: "center" },
 }));

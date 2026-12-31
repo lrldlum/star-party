@@ -70,7 +70,7 @@ export function safeNext(next: unknown): string | null {
 }
 
 function afterAuthPath(next: unknown) {
-  return (safeNext(next) ?? (isDesktopHostShell() ? "/" : "/(tabs)/tonight")) as "/";
+  return (safeNext(next) ?? (isDesktopHostShell() ? "/" : "/connect")) as "/";
 }
 
 function localHostOnly() {

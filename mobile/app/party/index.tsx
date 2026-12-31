@@ -4,8 +4,9 @@
 // Create: search Messier / NGC / IC / names, take the target read from your ASIAIR, or type RA / Dec; optional name;
 // voting is optional ("Let everyone vote instead"). Radius / map discovery is Phase 2 and not shown.
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { useRef } from "react";
 import { api, getToken } from "../../src/api";
 import { HeaderAvatar } from "../../src/HeaderAvatar";
 import { ReconnectChip } from "../../src/ReconnectBanner";
@@ -13,7 +14,9 @@ import { useAsiair } from "../../src/asiair/rn/controller";
 import { HOST_MODE_MOBILE_2P, isDesktopHostShell, partyActions } from "../../src/hosting";
 import { MobileHostGuide } from "../../src/MobileHostGuide";
 import { StarboardParties } from "../../src/StarboardPartyList";
-import { createParty, listJoinable, listMyParties, listOpenParties, rsvpParty, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { createParty, deleteParty, listJoinable, listMyParties, listOpenParties, rsvpParty, suggestTarget, type PartySummary, type TargetCard, type TargetPick } from "../../src/parties";
+import { downloadCountdownLabel, partyHasImagingData } from "../../src/partyExpiry";
+import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
 import { cleanName, defaultPartyName, NAME_MAX } from "../../src/partyName";
 import { TargetSearch } from "../../src/TargetSearch";
 import { PhoneBrowseHero, PhonePartyCard } from "../../src/PhonePartyCard";
@@ -28,6 +31,20 @@ import { HostReadinessBanner } from "../../src/HostReadinessBanner";
 import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadiness";
 import { themedSheet } from "../../src/themedStyles";
 import { TabErrorBoundary } from "../../src/TabErrorBoundary";
+
+function SwipeDeleteRow({ enabled, onDelete, children }: { enabled: boolean; onDelete: () => void; children: ReactNode }) {
+  const start = useRef(0);
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_e, g) => enabled && Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
+      onPanResponderRelease: (_e, g) => {
+        if (enabled && g.dx < -56) onDelete();
+        start.current = 0;
+      },
+    }),
+  ).current;
+  return <View {...(enabled ? pan.panHandlers : {})}>{children}</View>;
+}
 
 export default function PartyList() {
   if (isDesktopHostShell()) return <StarboardParties />;
@@ -143,6 +160,7 @@ function PhonePartyList() {
   const mineLive = groupedMine.live.filter((party) => party.id !== featured?.id);
   const openLive = groupedOpen.live.filter((party) => party.id !== featured?.id);
   const canvas = resolved === "light" ? phone.canvas : phone.canvas;
+  const [pendingDelete, setPendingDelete] = useState<PartySummary | null>(null);
   const [browseFilter, setBrowseFilter] = useState<"all" | "live" | "tonight" | "rigs">("all");
   const [browseQuery, setBrowseQuery] = useState("");
   const shelf = [...(parties || []), ...openParties].filter((party, index, all) => all.findIndex((row) => row.id === party.id) === index).filter((party) => {
@@ -248,6 +266,7 @@ function PhonePartyList() {
         <View style={styles.grid}>
         {mineLive.map((p) => (
           <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
+            <SwipeDeleteRow enabled={!!(p.is_host && (p.can_delete || !partyHasImagingData(p)))} onDelete={() => setPendingDelete(p)}>
             <PhonePartyCard
               party={p}
               mine
@@ -259,6 +278,18 @@ function PhonePartyList() {
             {p.is_host || p.my_role === "co-host" ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}>
               <Text style={styles.link}>Party settings</Text>
             </Pressable> : null}
+            {p.is_host && (p.can_delete || !partyHasImagingData(p)) ? (
+              <Pressable
+                testID={`party-delete-${p.id}`}
+                onPress={() => setPendingDelete(p)}
+                accessibilityRole="button"
+                accessibilityLabel={`Delete ${partyTitle(p)}`}
+                style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}
+              >
+                <Text style={[styles.link, { color: phone.live }]}>Swipe left to delete</Text>
+              </Pressable>
+            ) : null}
+            </SwipeDeleteRow>
           </View>
         ))}
         </View>
@@ -316,6 +347,16 @@ function PhonePartyList() {
                 onView={() => open(p)}
                 testID={`history-${p.id}`}
               />
+              <Text style={styles.sub} testID={`history-download-${p.id}`}>
+                {p.downloads_expired ? "Downloads expired" : (downloadCountdownLabel(p) || "Past party")}
+              </Text>
+              {!p.downloads_expired ? (
+                <Pressable onPress={() => router.push("/library")} style={{ minHeight: 44, justifyContent: "center" }} testID={`history-download-btn-${p.id}`}>
+                  <Text style={styles.link}>Download stacks</Text>
+                </Pressable>
+              ) : (
+                <Text style={styles.sub}>Downloads are no longer available.</Text>
+              )}
               </View>
             ))}
             </View>
@@ -357,6 +398,31 @@ function PhonePartyList() {
           ) : null}
         </View>
       </ScrollView>
+      <Modal visible={!!pendingDelete} transparent animationType="fade" onRequestClose={() => setPendingDelete(null)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center", padding: 24 }}>
+          <View style={{ width: 320, backgroundColor: phone.surface, borderRadius: 14, padding: 16, gap: 10, borderWidth: 1, borderColor: phone.line }} testID="party-delete-confirm">
+            <Text style={styles.section}>Delete this party?</Text>
+            <Text style={styles.sub}>This empty party has no frames or stacks. Deleting it cannot be undone.</Text>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Pressable onPress={() => setPendingDelete(null)} style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
+                <Text style={styles.link}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                testID="party-delete-confirm-btn"
+                onPress={() => {
+                  const row = pendingDelete;
+                  setPendingDelete(null);
+                  if (!row) return;
+                  void deleteParty(row.id).then(() => load()).catch((err) => setError(err instanceof Error ? err.message : "Could not delete the party."));
+                }}
+                style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}
+              >
+                <Text style={[styles.link, { color: phone.live }]}>Delete</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

@@ -469,7 +469,8 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
             activity = stack_activity()
             out = []
             for row in rows:
-                if auto_end_if_idle(db, row, activity):
+                from .party_logic import auto_end_after_start
+                if auto_end_after_start(db, row) or auto_end_if_idle(db, row, activity):
                     continue
                 members = party_members(db, row)
                 out.append({**party_payload(db, row, viewer), "is_member": True, "members": members, "member_count": len(members),
@@ -487,7 +488,7 @@ def list_parties(request: Request, status: str = "active", q: str = ""):
             for row in rows:
                 payload = party_payload(db, row, viewer)
                 payload["is_member"] = True
-                payload["history_label"] = "Closed"
+                payload["history_label"] = "Downloads expired" if payload.get("downloads_expired") else "Closed"
                 out.append(payload)
             return {"parties": out}
         elif status == "closed":
@@ -766,6 +767,25 @@ def close_now(party_id: int, request: Request):
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return party_payload(db, party, viewer)
+    finally:
+        db.close()
+
+
+@router.delete("/api/parties/{party_id}")
+def delete_party(party_id: int, request: Request):
+    from .party_logic import delete_empty_party
+
+    db = session()
+    try:
+        viewer = _viewer(db, request, required=True)
+        party = _party_or_404(db, party_id)
+        try:
+            delete_empty_party(db, party, viewer)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"ok": True, "id": party_id}
     finally:
         db.close()
 

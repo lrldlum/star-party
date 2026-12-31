@@ -29,7 +29,8 @@ import { applyAppearanceDom, chromeColors, readAppearancePref, resolveAppearance
 import { applyPhoneAppearance } from "../src/phoneTokens";
 import { applyResolvedPalette } from "../src/theme";
 import { registerPushNotifications } from "../src/pushNotifications";
-import { lockLandscape } from "../src/landscapeLock";
+import { lockForPath, lockLandscape } from "../src/landscapeLock";
+import { ConnectTabBar, isConnectShellPath } from "../src/ConnectTabBar";
 import { SplashIntroOverlay } from "../src/SplashIntroOverlay";
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -111,12 +112,14 @@ function ThemedApp() {
   const path = usePathname() || "";
   const ins = usePhoneInsets();
   const live = /^\/party\/\d+/.test(path);
+  const connectShell = isConnectShellPath(path);
+  useEffect(() => { void lockForPath(path); }, [path]);
   return (
     <>
       <AppearanceStatusBar />
       {isDesktopHostShell() && <StarboardNav />}
-      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas, flexDirection: "row" }} testID="phone-landscape-shell">
-        <PhoneTabBar />
+      <View style={{ flex: 1, minHeight: 0, height: "100%", backgroundColor: canvas, flexDirection: connectShell ? "column" : "row" }} testID="phone-landscape-shell">
+        {connectShell ? null : <PhoneTabBar />}
         <View style={{ flex: 1, minHeight: 0, minWidth: 0, paddingRight: live || isDesktopHostShell() ? 0 : ins.right }} testID="phone-main-content">
         <View style={{ flex: 1, overflow: "hidden" }}>
         <Stack
@@ -142,6 +145,10 @@ function ThemedApp() {
           })}
         >
           <Stack.Screen name="index" options={{ headerShown: false, title: "Welcome" }} />
+          <Stack.Screen name="connect" options={{ headerShown: false, title: "Connect" }} />
+          <Stack.Screen name="me" options={{ headerShown: false, title: "Me" }} />
+          <Stack.Screen name="community/index" options={{ headerShown: false, title: "Community" }} />
+          <Stack.Screen name="community/[id]" options={{ headerShown: false, title: "Post" }} />
           <Stack.Screen name="(tabs)/tonight" options={{ title: "Tonight", headerShown: false }} />
           <Stack.Screen name="(tabs)/capture" options={{ title: "Capture" }} />
           <Stack.Screen name="signup" options={{ title: "Create account", headerShown: false }} />
@@ -154,7 +161,7 @@ function ThemedApp() {
           <Stack.Screen name="party/host" options={{ title: "I want to be a host", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/vote" options={{ title: "Vote", headerShown: !isDesktopHostShell() }} />
           <Stack.Screen name="party/settings" options={{ title: "Party settings" }} />
-          <Stack.Screen name="party/[id]" options={{ headerShown: false }} />
+          <Stack.Screen name="party/[id]" options={{ headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: true }} />
           <Stack.Screen name="profile/index" options={{ title: "Profile" }} />
           <Stack.Screen name="profile/rig" options={{ title: "Rig" }} />
           <Stack.Screen name="asiair" options={{ headerShown: false }} />
@@ -175,6 +182,7 @@ function ThemedApp() {
         <UploadPauseBanner />
         <UploadKeepAwake />
         </View>
+        {connectShell ? <ConnectTabBar /> : null}
       </View>
     </>
   );

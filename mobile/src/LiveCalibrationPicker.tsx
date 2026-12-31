@@ -7,6 +7,7 @@ import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
 import { phone } from "./phoneTokens";
 import { font } from "./theme";
 import { themedSheet } from "./themedStyles";
+import { usePhoneInsets } from "./PhoneTabBar";
 
 const TITLES: Record<CalibrationKind, string> = {
   dark: "Master Dark",
@@ -24,8 +25,10 @@ export function LiveCalibrationPicker({
   onClose: () => void;
   onChange?: () => void;
 }) {
-  const { height } = useWindowDimensions();
-  const sheetH = Math.max(220, height - 16);
+  const { width, height } = useWindowDimensions();
+  const ins = usePhoneInsets();
+  const sheetH = Math.max(220, height - Math.max(12, ins.top) - Math.max(12, ins.bottom));
+  const sheetW = Math.max(280, Math.round(width * 0.5));
   return (
     <Modal
       visible={visible && !!kind}
@@ -34,11 +37,11 @@ export function LiveCalibrationPicker({
       onRequestClose={onClose}
       supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}
     >
-      <View style={st.scrim}>
-        <View style={[st.sheet, { height: sheetH, maxHeight: sheetH }]} testID="live-cal-picker">
+      <View style={[st.scrim, { paddingTop: Math.max(8, ins.top), paddingBottom: Math.max(8, ins.bottom), paddingLeft: Math.max(8, ins.left), paddingRight: Math.max(8, ins.right) }]}>
+        <View style={[st.sheet, { width: sheetW, maxWidth: "50%", height: sheetH, maxHeight: sheetH }]} testID="live-cal-picker">
           <View style={st.head}>
             <Text style={st.title}>{kind ? TITLES[kind] : "Calibration"}</Text>
-            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close calibration picker" testID="live-cal-picker-close">
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Done" testID="live-cal-picker-close" style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}>
               <Text style={st.close}>Done</Text>
             </Pressable>
           </View>
@@ -56,7 +59,7 @@ export function LiveCalibrationPicker({
 }
 
 const st = themedSheet(() => ({
-  scrim: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", paddingHorizontal: 20, paddingVertical: 8 },
+  scrim: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", alignItems: "center" },
   sheet: { backgroundColor: phone.surface, borderRadius: 14, padding: 10, borderWidth: 1, borderColor: phone.line, overflow: "hidden" },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
   title: { color: phone.ink, fontFamily: font.b, fontSize: 16 },

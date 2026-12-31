@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { CONNECT_DEVICES, deviceIndex, readLastDevice, writeLastDevice } from "../src/connectDevices";
+import { SAMPLE_POSTS, sortCommunityPosts } from "../src/communityFeed";
+import { isPortraitPath } from "../src/orientationPaths";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+
+test("connect carousel lists ASIAIR, network share, Seestar, and the other supported sources", () => {
+  const ids = CONNECT_DEVICES.map((item) => item.id);
+  assert.ok(ids.includes("asiair"));
+  assert.ok(ids.includes("smb"));
+  assert.ok(ids.includes("seestar"));
+  assert.ok(ids.includes("nina"));
+  assert.ok(ids.includes("stellarmate"));
+  assert.equal(deviceIndex("seestar") > 0, true);
+});
+
+test("last-used connect device is remembered", () => {
+  const memory = new Map<string, string>();
+  const store = { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => { memory.set(key, value); } };
+  writeLastDevice("seestar", store);
+  assert.equal(readLastDevice(store), "seestar");
+});
+
+test("Connect, Me, and Community stay portrait; live view stays landscape", () => {
+  assert.equal(isPortraitPath("/connect"), true);
+  assert.equal(isPortraitPath("/me"), true);
+  assert.equal(isPortraitPath("/community/sample-1"), true);
+  assert.equal(isPortraitPath("/party/1"), false);
+  assert.match(read("src/landscapeLock.ts"), /lockPortrait/);
+  assert.match(read("app/_layout.tsx"), /lockForPath/);
+  assert.match(read("app/index.tsx"), /\/connect/);
+  assert.match(read("app/party/[id].tsx"), /router.replace\("\/connect"\)/);
+});
+
+test("community feed sorts Top and New and labels sample posts", () => {
+  const top = sortCommunityPosts(SAMPLE_POSTS, "top");
+  const newest = sortCommunityPosts(SAMPLE_POSTS, "new");
+  assert.equal(top[0].likes >= top[1].likes, true);
+  assert.equal(Date.parse(newest[0].createdAt) >= Date.parse(newest[1].createdAt), true);
+  assert.equal(SAMPLE_POSTS.every((post) => post.sample), true);
+  assert.match(read("app/community/index.tsx"), /SAMPLE/);
+  assert.match(read("src/CommunityPrompt.tsx"), /Post to Community/);
+  assert.match(read("../docs/community-plan.md"), /community_posts/);
+});

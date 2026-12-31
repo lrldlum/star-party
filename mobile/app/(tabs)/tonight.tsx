@@ -18,21 +18,23 @@ import { loadLiveForecast, type LiveForecast } from "../../src/skyForecast";
 import { ObservingLocationPanel } from "../../src/ObservingLocationPanel";
 import { displayLocationLabel, hydrateLocalLocation, savedObservingLocation } from "../../src/observingLocation";
 import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
+import { ProceduralSkyCanvas } from "../../src/ProceduralSkyCanvas";
+import { BortleIcon, CloudCoverIcon, MoonPhaseIcon, SeeingIcon, TransparencyIcon } from "../../src/ConditionTileIcon";
+import {
+  bortleColor,
+  cloudIconKind,
+  parsePercent,
+  qualityColor,
+  seeingTier,
+  transparencyTier,
+} from "../../src/skyTileConfig";
+import { MOON_PHASE_LABEL } from "../../src/skyForecastMath";
 
-type Forecast = {
-  cloud: string;
-  transparency: string;
-  seeing: string;
-  moon: string;
-  bortle: string;
+const EMPTY_FORECAST: LiveForecast = {
+  cloud: "—", transparency: "—", seeing: "—", moon: "—", bortle: "—",
+  locationLabel: "Location needed", source: "none",
+  cloudPct: null, moonPct: 0, moonCycle: 0, moonPhase: "new", bortleNum: null,
 };
-
-const EMPTY_FORECAST: Forecast = { cloud: "—", transparency: "—", seeing: "—", moon: "—", bortle: "—" };
-
-function dash(value: unknown, suffix = ""): string {
-  if (value == null || value === "") return "—";
-  return `${value}${suffix}`;
-}
 
 function Tonight() {
   const router = useRouter();
@@ -43,7 +45,7 @@ function Tonight() {
   const [party, setParty] = useState<PartySummary | null>(null);
   const [stacks, setStacks] = useState<LibraryStack[]>([]);
   const [rig, setRig] = useState<any>(null);
-  const [forecast, setForecast] = useState<Forecast>(EMPTY_FORECAST);
+  const [forecast, setForecast] = useState<LiveForecast>(EMPTY_FORECAST);
   const [locationOpen, setLocationOpen] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(async function loadNight(retried = false, alive: () => boolean = () => true): Promise<void> {
@@ -76,13 +78,7 @@ function Tonight() {
       setRig(list.find((row) => row.is_default) || list[0] || null);
       const live: LiveForecast = await loadLiveForecast({ user: profile.user });
       if (!alive()) return;
-      setForecast({
-        cloud: live.cloud,
-        transparency: live.transparency,
-        seeing: live.seeing,
-        moon: live.moon,
-        bortle: live.bortle,
-      });
+      setForecast(live);
       setError("");
     } catch (err) {
       if (!alive()) return;
@@ -113,14 +109,17 @@ function Tonight() {
 
   const hours = me ? `${(Number(me.stats?.exposure_s || 0) / 3600).toFixed(1)}h` : "—";
   const online = asiairState.phase === "connected";
-  const heroArt = cardArt[cardArtKey(party?.target?.name, party?.name)];
+  const transColor = qualityColor(transparencyTier(forecast.transparency));
+  const seeingColor = qualityColor(seeingTier(forecast.seeing));
+  const bortleTint = bortleColor(forecast.bortleNum ?? parsePercent(forecast.bortle));
+  const cloudKind = cloudIconKind(forecast.cloudPct ?? parsePercent(forecast.cloud));
   const metrics = [
-    ["Cloud Cover", forecast.cloud],
-    ["Transparency", forecast.transparency],
-    ["Seeing", forecast.seeing],
-    ["Moon", forecast.moon],
-    ["Bortle", forecast.bortle],
-  ] as const;
+    { label: "Cloud Cover", value: forecast.cloud, color: phone.ink, icon: <CloudCoverIcon kind={cloudKind} color={phone.ink} /> },
+    { label: "Transparency", value: forecast.transparency, color: transColor, icon: <TransparencyIcon color={transColor} /> },
+    { label: "Seeing", value: forecast.seeing, color: seeingColor, icon: <SeeingIcon color={seeingColor} /> },
+    { label: "Moon", value: forecast.moon, color: phone.ink, icon: <MoonPhaseIcon phase={forecast.moonPhase} color={phone.ink} />, hint: MOON_PHASE_LABEL[forecast.moonPhase] },
+    { label: "Bortle", value: forecast.bortle, color: bortleTint, icon: <BortleIcon color={bortleTint} /> },
+  ];
 
   return (
     <View style={styles.screen} testID="home-dashboard">
@@ -136,14 +135,22 @@ function Tonight() {
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
       <Pressable style={styles.hero} onPress={() => router.push({ pathname: "/sky-checker", params: party?.id ? { party: String(party.id) } : {} })} testID="tonights-sky">
-        <Image source={heroArt} style={styles.heroArt} resizeMode="cover" />
+        <View style={styles.heroArt}>
+          <ProceduralSkyCanvas
+            bortle={forecast.bortleNum}
+            cloud={forecast.cloudPct}
+            moonPhase={forecast.moonPhase}
+            moonPct={forecast.moonPct}
+            light={resolved === "light"}
+          />
+        </View>
         <View style={[styles.heroFade, resolved === "light" ? styles.heroFadeLight : styles.heroFadeDark]} />
         <View style={styles.metrics}>
-          {metrics.map(([label, value]) => (
-            <View key={label} style={styles.metric}>
-              <Text style={styles.metricIcon}>{FORECAST_ICON[label]}</Text>
-              <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{value}</Text>
-              <Text style={styles.metricLabel} numberOfLines={1}>{label}</Text>
+          {metrics.map((item) => (
+            <View key={item.label} style={styles.metric} testID={`forecast-${item.label.toLowerCase().replace(/\s+/g, "-")}`}>
+              {item.icon}
+              <Text style={[styles.metricValue, { color: item.color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{item.value}</Text>
+              <Text style={styles.metricLabel} numberOfLines={1}>{item.hint || item.label}</Text>
             </View>
           ))}
         </View>
@@ -223,6 +230,10 @@ function Tonight() {
           )}
         </View>
       </View>
+      <View style={styles.logoRow} testID="home-logo">
+        <Image source={require("../../assets/icon.png")} style={styles.logo} />
+        <Text style={styles.logoText}>Star Party</Text>
+      </View>
       <Modal visible={locationOpen} transparent animationType="fade" onRequestClose={() => setLocationOpen(false)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
         <Pressable style={styles.scrim} onPress={() => setLocationOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
@@ -236,14 +247,6 @@ function Tonight() {
     </View>
   );
 }
-
-const FORECAST_ICON: Record<string, string> = {
-  "Cloud Cover": "☁",
-  Transparency: "◉",
-  Seeing: "〰",
-  Moon: "☾",
-  Bortle: "▮",
-};
 
 function shortTarget(name: string | null | undefined): string {
   const text = String(name || "Stack");
@@ -265,8 +268,11 @@ const styles = themedSheet(() => ({
   header: { height: 32, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { color: phone.ink, fontFamily: font.b, fontSize: 22, fontWeight: "700" },
   error: { color: colors.rose, fontFamily: font.r, fontSize: 12 },
-  hero: { height: 110, borderRadius: 12, overflow: "hidden", backgroundColor: phone.surface, flexDirection: "row" },
-  heroArt: { width: "45%", height: "100%" },
+  hero: { height: 100, borderRadius: 12, overflow: "hidden", backgroundColor: phone.surface, flexDirection: "row" },
+  heroArt: { width: "45%", height: "100%", overflow: "hidden" },
+  logoRow: { flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingLeft: 2 },
+  logo: { width: 22, height: 22, borderRadius: 6 },
+  logoText: { color: phone.muted, fontFamily: font.sb, fontSize: 11 },
   heroFade: { position: "absolute", left: "22%", top: 0, bottom: 0, width: "34%" },
   heroFadeDark: { backgroundColor: "rgba(14,21,32,0.28)" },
   heroFadeLight: { backgroundColor: "rgba(255,255,255,0.42)" },
@@ -277,8 +283,8 @@ const styles = themedSheet(() => ({
   sheet: { maxWidth: 520, width: "100%", alignSelf: "center" },
   metricValue: { color: phone.ink, fontFamily: font.b, fontSize: 14, fontVariant: ["tabular-nums"] },
   metricLabel: { color: phone.muted, fontFamily: font.m, fontSize: 10 },
-  mid: { flexDirection: "row", gap: 8, height: 110 },
-  bottom: { flexDirection: "row", gap: 8, height: 90 },
+  mid: { flexDirection: "row", gap: 8, height: 96 },
+  bottom: { flexDirection: "row", gap: 8, height: 78 },
   card: { backgroundColor: phone.surface, borderRadius: 12, padding: 10, minWidth: 0, borderWidth: 1, borderColor: phone.line },
   eyebrow: { color: phone.muted, fontFamily: font.sb, fontSize: 11, letterSpacing: 0.4 },
   handle: { color: phone.ink, fontFamily: font.b, fontSize: 16, marginTop: 2 },

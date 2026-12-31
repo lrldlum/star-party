@@ -84,6 +84,9 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
     || path === "/"
     || path.startsWith("/login")
     || path.startsWith("/signup")
+    || path === "/connect"
+    || path === "/me"
+    || path.startsWith("/community")
     || /^\/party\/\d+/.test(path);
   void force;
 
@@ -102,7 +105,7 @@ export function PhoneTabBar({ force = false }: { force?: boolean } = {}) {
   async function openLive() {
     const id = await currentPartyId();
     if (id) {
-      router.replace({ pathname: "/party/[id]", params: { id } });
+      router.push({ pathname: "/party/[id]", params: { id } });
       return;
     }
     router.replace("/party");

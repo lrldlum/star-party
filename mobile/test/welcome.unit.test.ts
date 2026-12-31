@@ -48,7 +48,7 @@ test("unauthenticated visitors see the welcome screen; a valid session bypasses 
   assert.equal(welcomeGate({ ready: false, authed: false }), "loading");
   assert.equal(welcomeGate({ ready: true, authed: false }), "welcome");
   assert.equal(welcomeGate({ ready: true, authed: true }), "app");
-  assert.equal(signedInHome(false), "/(tabs)/tonight");
+  assert.equal(signedInHome(false), "/connect");
   assert.equal(signedInHome(true), "/");
 });
 

@@ -22,5 +22,5 @@ export default function Welcome() {
   }, []);
   if (!ready) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
   if (!authed) return <EpicHomeLogin initialMode="signin" />;
-  return isDesktopHostShell() ? <StarboardHome /> : <Redirect href="/(tabs)/tonight" />;
+  return isDesktopHostShell() ? <StarboardHome /> : <Redirect href="/connect" />;
 }

@@ -60,6 +60,9 @@ def library_for(db, viewer) -> dict:
         rendered = int(((m.get("last_render") or {}).get("version")) or 0)
         has_preview = (d / "outputs" / "preview.png").exists() and rendered > 0 and acc
         share = d / "outputs" / "master_share.jpg"
+        from .party_logic import download_window, downloads_allowed
+        window = download_window(party) if party is not None else {"downloads_expired": False, "download_hours_left": None, "download_expires_at": None}
+        allow_download = downloads_allowed(party)
         stacks.append({
             "stack_id": m["id"], "party_id": m.get("party_id"),
             "party_name": party_name(db, party) if party else m.get("name"),
@@ -68,8 +71,11 @@ def library_for(db, viewer) -> dict:
             "date": m.get("created_at"), "subs": len(acc), "integration_s": exposure, "rigs": len(rigs),
             "rig_names": rig_names,
             "thumb_url": live_preview_url(m["id"], rendered) if has_preview else None,
-            "share_url": f"/api/stacks/{m['id']}/outputs/jpeg" if share.exists() else
-                         (live_preview_url(m["id"], rendered) if has_preview else None),
+            "share_url": None if not allow_download else (
+                f"/api/stacks/{m['id']}/outputs/jpeg" if share.exists() else
+                (live_preview_url(m["id"], rendered) if has_preview else None)
+            ),
+            **window,
         })
         from .final_masters import library_masters_for_stack, library_path, read_json
 
@@ -80,7 +86,7 @@ def library_for(db, viewer) -> dict:
             downloads = {
                 fmt: f"/api/parties/{party_id}/final-masters/{layer}/{fmt}"
                 for fmt in ("fits", "tiff", "png", "jpeg")
-            } if party_id is not None else {}
+            } if party_id is not None and allow_download else {}
             masters.append({
                 "kind": layer, "layer": layer, "rig": "final", "stack_id": m["id"],
                 "party_id": party_id, "party_name": stacks[-1]["party_name"],
