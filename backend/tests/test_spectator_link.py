@@ -44,7 +44,7 @@ def env(monkeypatch, tmp_path):
     db.commit()
     party = Party(
         host_user_id=users[0].id, status="open", night_label="Spectator night",
-        vote_closes_at=utcnow() + timedelta(hours=2), name="Ridge Night",
+        vote_closes_at=utcnow() + timedelta(hours=2), name="Backyard Night",
         target_label="M42 · Orion Nebula", latitude=FAKE_LAT, longitude=FAKE_LON,
         site_name="Secret backyard",
     )
@@ -144,7 +144,7 @@ def test_public_spectator_api_is_read_only_and_hides_private_fields(env):
     payload = live.json()
     assert payload["read_only"] is True
     assert payload["target_name"] == "M42 · Orion Nebula"
-    assert payload["party_name"] == "Ridge Night"
+    assert payload["party_name"] == "Backyard Night"
     assert "integration_label" in payload and "frame_count" in payload
     names = {row["name"] for row in payload["contributors"]}
     assert "Justin" in names and "Amy" in names

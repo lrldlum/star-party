@@ -4,6 +4,7 @@ import { Image, Pressable, ScrollView, Text, View } from "react-native";
 import { api } from "../../src/api";
 import { SAMPLE_POSTS } from "../../src/communityFeed";
 import { COMMUNITY_IMAGES } from "../../src/communityImages";
+import { countLabel } from "../../src/countLabel";
 import { lockPortrait } from "../../src/landscapeLock";
 import { phone } from "../../src/phoneTokens";
 import { font } from "../../src/theme";
@@ -40,7 +41,7 @@ function CommunityDetail() {
       <Text style={styles.sample}>SAMPLE post</Text>
       <Text style={styles.title}>{post.title}</Text>
       <Text style={styles.meta}>{party?.target?.name || post.target} · {party?.name || post.partyName || "Session"} · {(party?.created_at || post.createdAt).slice(0, 10)}</Text>
-      <Text style={styles.meta}>{frames != null ? `${frames} frames` : `${post.members.reduce((sum, row) => sum + row.subs, 0)} subs`} · {hours} h</Text>
+      <Text style={styles.meta}>{frames != null ? countLabel(frames, "frame") : countLabel(post.members.reduce((sum, row) => sum + row.subs, 0), "sub")} · {hours} h</Text>
       <Pressable style={styles.like} onPress={() => { setLiked((on) => !on); setLikes((n) => n + (liked ? -1 : 1)); }} testID="community-like">
         <Text style={styles.likeText}>{liked ? "Liked" : "Like"} · {likes}</Text>
       </Pressable>
@@ -48,7 +49,7 @@ function CommunityDetail() {
       {post.members.map((member) => (
         <View key={member.userId} style={styles.credit} testID={`community-credit-${member.userId}`}>
           <Text style={styles.creditName}>{member.name} · {member.role}</Text>
-          <Text style={styles.meta}>{member.rig} · {member.subs} subs · {member.integrationH.toFixed(1)} h</Text>
+          <Text style={styles.meta}>{member.rig} · {countLabel(member.subs, "sub")} · {member.integrationH.toFixed(1)} h</Text>
         </View>
       ))}
     </ScrollView>

@@ -861,6 +861,7 @@ function PhonePartyRoom() {
                 <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 6, gap: 4 }}>
                   {inspectTab === "rigs" ? (
                     <>
+                      <Text style={{ color: colors.muted, fontFamily: font.sb, fontSize: 10, letterSpacing: 0.4 }} testID="live-party-header">Party</Text>
                       <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 13 }} numberOfLines={1}>{party.name || shortName}</Text>
                       <Text style={{ color: colors.muted, fontFamily: font.r, fontSize: 11 }} numberOfLines={1}>{party.target?.name || shortName}</Text>
                       <Text style={{ color: colors.acc, fontFamily: font.m, fontSize: 11 }} numberOfLines={1}>Calibration Master · {party.party_calibration?.insufficient ? "Missing" : "Active"}</Text>
@@ -1170,7 +1171,7 @@ function PhonePartyRoom() {
                     {boardOpen && data.leaderboard?.length ? (
                       <View style={{ paddingHorizontal: 14, paddingBottom: 10, gap: 4 }} testID="leaderboard-rows">
                         {data.leaderboard.map((row: any, i: number) => (
-                          <Text key={row.display_name} style={styles.sub}>{i + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs</Text>
+                          <Text key={row.display_name} style={styles.sub}>{i + 1}. {row.display_name} · {row.minutes} min · {row.sub_count === 1 ? "1 sub" : `${row.sub_count} subs`}</Text>
                         ))}
                       </View>
                     ) : null}

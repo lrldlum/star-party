@@ -52,7 +52,9 @@ export function OpticalTrain({ slots, onPress }: { slots: TrainSlot[]; onPress: 
             testID={`optical-${slot.key}`}
           >
             <Text style={styles.slotLabel} numberOfLines={1}>{slot.title}</Text>
-            <Glyph kind={slot.key} dim={slot.dim} />
+            <View style={slot.dim && slot.key === "rotator" ? styles.optionalSlot : undefined}>
+              <Glyph kind={slot.key} dim={slot.dim} />
+            </View>
             <Text style={styles.caption} numberOfLines={1}>{slot.line}</Text>
             <Text style={styles.spec} numberOfLines={1}>{slot.spec}</Text>
           </Pressable>
@@ -72,6 +74,7 @@ const styles = themedSheet(() => ({
   slotWrap: { flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0 },
   connector: { width: 16, height: 2, backgroundColor: phone.teal, marginBottom: 28 },
   slot: { flex: 1, minWidth: 0, alignItems: "center", gap: 4 },
+  optionalSlot: { borderWidth: 1, borderStyle: "dashed", borderColor: phone.muted, borderRadius: 10, padding: 6 },
   slotLabel: { color: phone.muted, fontFamily: font.sb, fontSize: 10, textAlign: "center" },
   caption: { color: phone.ink, fontFamily: font.sb, fontSize: 11, textAlign: "center" },
   spec: { color: phone.muted, fontFamily: font.r, fontSize: 10, textAlign: "center" },

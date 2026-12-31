@@ -24,6 +24,7 @@ export function CalibrationDetailSheet({
   const { width, height } = useWindowDimensions();
   const ins = usePhoneInsets();
   const [rows, setRows] = useState<SavedCalibration[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const title = RIG_CALIBRATION_KINDS.find((item) => item.kind === kind)?.title || "Calibration";
   const sheetW = Math.min(420, Math.max(280, width - Math.max(16, ins.left) - Math.max(16, ins.right)));
   const sheetH = Math.max(240, height - Math.max(12, ins.top) - Math.max(12, ins.bottom));
@@ -33,7 +34,8 @@ export function CalibrationDetailSheet({
   useEffect(() => {
     if (!visible || !rigId) return;
     let live = true;
-    api(calibrationEndpoint(rigId)).then((body) => { if (live) setRows(body.selections || []); }).catch(() => { if (live) setRows([]); });
+    setLoaded(false);
+    api(calibrationEndpoint(rigId)).then((body) => { if (live) { setRows(body.selections || []); setLoaded(true); } }).catch(() => { if (live) { setRows([]); setLoaded(true); } });
     return () => { live = false; };
   }, [visible, rigId]);
 
@@ -54,7 +56,7 @@ export function CalibrationDetailSheet({
               <Row label="Capture date" value={status?.capturedLabel || formatCaptureDate(saved?.saved_at) || "—"} />
               <Row label="Files" value={saved?.files?.length ? saved.files.join(", ") : "None yet"} />
             </View>
-            {rigId && kind ? <CalibrationPicker rigId={rigId} kinds={[kind]} onChange={(next) => { setRows(next); onChange?.(next); }} /> : <Text style={st.hint}>Save an imaging rig to set calibration sources.</Text>}
+            {rigId && kind && loaded ? <CalibrationPicker key={`${kind}-${saved?.filter || ""}`} rigId={rigId} kinds={[kind]} initialFilter={saved?.filter || ""} sheet onChange={(next) => { setRows(next); onChange?.(next); }} /> : rigId && kind ? <Text style={st.hint}>Loading calibration…</Text> : <Text style={st.hint}>Save an imaging rig to set calibration sources.</Text>}
           </ScrollView>
         </View>
       </View>
@@ -79,7 +81,7 @@ const st = themedSheet(() => ({
   done: { minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderRadius: 16, backgroundColor: phone.amber, alignItems: "center", justifyContent: "center" },
   doneText: { color: phone.amberInk, fontFamily: font.b, fontSize: 13 },
   hint: { color: phone.muted, fontFamily: font.r, fontSize: 13, paddingVertical: 12 },
-  summary: { backgroundColor: phone.selected, borderRadius: 12, padding: 10, gap: 6, marginBottom: 10 },
+  summary: { backgroundColor: phone.selected, borderRadius: 12, padding: 8, gap: 4, marginBottom: 8 },
   row: { flexDirection: "row", justifyContent: "space-between", gap: 10 },
   rowLabel: { color: phone.muted, fontFamily: font.m, fontSize: 12, width: 92 },
   rowValue: { color: phone.ink, fontFamily: font.sb, fontSize: 12, flex: 1, textAlign: "right" },

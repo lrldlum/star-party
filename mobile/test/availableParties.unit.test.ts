@@ -78,7 +78,7 @@ test("Available Star Parties browse screens use Template C album tiles, Join pil
   assert.match(phoneJoin, /joinDirect/);
   assert.match(phoneJoin, /Starting Tonight/);
   assert.match(phoneJoin, /PhoneBrowseHero/);
-  assert.match(phoneList, /Past Parties/);
+  assert.match(phoneList, /Past parties/);
   assert.match(phoneList, /PhoneBrowseHero/);
   assert.match(phoneList, /Create|create-party|Mobile Host/);
   assert.match(phoneCard, /LIVE/);

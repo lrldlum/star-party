@@ -97,14 +97,13 @@ export function PhoneEquipment() {
         spec: online ? "Connected" : "Disconnected",
       },
     ];
-    if (rotatorModel) {
-      next.push({
-        key: "rotator",
-        title: "Rotator",
-        line: rotatorModel,
-        spec: "Camera rotator",
-      });
-    }
+    next.push({
+      key: "rotator",
+      title: rotatorModel ? "Rotator" : "+ Rotator",
+      line: rotatorModel || "Optional",
+      spec: rotatorModel ? "Camera rotator" : "Tap to add",
+      dim: !rotatorModel,
+    });
     return next;
   }, [rig, gear.short, online, rotatorModel]);
 

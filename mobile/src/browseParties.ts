@@ -118,10 +118,10 @@ export function featuredBrowseParty<T extends BrowseParty>(parties: T[], now: Da
 }
 
 export function tileActionLabel(party: BrowseParty & { is_member?: boolean; is_host?: boolean }, mine = false, now: Date = new Date()): string {
+  if (browseBucket(party, now) === "past") return "View";
   if (mine || party.is_member || party.is_host) return "Resume";
   if (browseBucket(party, now) === "scheduled") return "Reserve";
   if (party.status === "voting") return "Join";
-  if (browseBucket(party, now) === "past") return "View";
   return "Join";
 }
 

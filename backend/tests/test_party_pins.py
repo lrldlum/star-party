@@ -37,7 +37,7 @@ def env(monkeypatch):
     db.commit()
     party = Party(
         host_user_id=users[0].id, status="open", night_label="Pin night",
-        vote_closes_at=utcnow() + timedelta(hours=2), name="Ridge Night",
+        vote_closes_at=utcnow() + timedelta(hours=2), name="Backyard Night",
     )
     db.add(party)
     db.commit()

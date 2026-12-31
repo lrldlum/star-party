@@ -32,18 +32,35 @@ import { classifyHostReadiness, type HostReadiness } from "../../src/hostReadine
 import { themedSheet } from "../../src/themedStyles";
 import { TabErrorBoundary } from "../../src/TabErrorBoundary";
 
-function SwipeDeleteRow({ enabled, onDelete, children }: { enabled: boolean; onDelete: () => void; children: ReactNode }) {
-  const start = useRef(0);
+function SwipeDeleteRow({ enabled, onDelete, deleteTestID, children }: { enabled: boolean; onDelete: () => void; deleteTestID?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   const pan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_e, g) => enabled && Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
       onPanResponderRelease: (_e, g) => {
-        if (enabled && g.dx < -56) onDelete();
-        start.current = 0;
+        if (!enabled) return;
+        if (g.dx < -40) setOpen(true);
+        if (g.dx > 24) setOpen(false);
       },
     }),
   ).current;
-  return <View {...(enabled ? pan.panHandlers : {})}>{children}</View>;
+  if (!enabled) return <View>{children}</View>;
+  return (
+    <View style={{ overflow: "hidden", borderRadius: 10 }} {...pan.panHandlers}>
+      {open ? (
+        <Pressable
+          onPress={() => { setOpen(false); onDelete(); }}
+          testID={deleteTestID}
+          accessibilityRole="button"
+          accessibilityLabel="Delete"
+          style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 84, backgroundColor: "#DC2626", alignItems: "center", justifyContent: "center" }}
+        >
+          <Text style={{ color: "#FFFFFF", fontFamily: font.b, fontSize: 13 }}>Delete</Text>
+        </Pressable>
+      ) : null}
+      <View style={{ transform: [{ translateX: open ? -84 : 0 }], backgroundColor: phone.canvas }}>{children}</View>
+    </View>
+  );
 }
 
 export default function PartyList() {
@@ -266,7 +283,7 @@ function PhonePartyList() {
         <View style={styles.grid}>
         {mineLive.map((p) => (
           <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
-            <SwipeDeleteRow enabled={!!(p.is_host && (p.can_delete || !partyHasImagingData(p)))} onDelete={() => setPendingDelete(p)}>
+            <SwipeDeleteRow enabled={!!(p.is_host && (p.can_delete || !partyHasImagingData(p)))} onDelete={() => setPendingDelete(p)} deleteTestID={`party-delete-${p.id}`}>
             <PhonePartyCard
               party={p}
               mine
@@ -278,17 +295,6 @@ function PhonePartyList() {
             {p.is_host || p.my_role === "co-host" ? <Pressable testID="party-switcher" onPress={() => router.push({ pathname: "/party/settings", params: { id: String(p.id) } })} style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}>
               <Text style={styles.link}>Party settings</Text>
             </Pressable> : null}
-            {p.is_host && (p.can_delete || !partyHasImagingData(p)) ? (
-              <Pressable
-                testID={`party-delete-${p.id}`}
-                onPress={() => setPendingDelete(p)}
-                accessibilityRole="button"
-                accessibilityLabel={`Delete ${partyTitle(p)}`}
-                style={{ alignSelf: "flex-end", minHeight: 44, justifyContent: "center" }}
-              >
-                <Text style={[styles.link, { color: phone.live }]}>Swipe left to delete</Text>
-              </Pressable>
-            ) : null}
             </SwipeDeleteRow>
           </View>
         ))}
@@ -336,13 +342,13 @@ function PhonePartyList() {
 
         {history.length ? (
           <View testID="party-history" style={styles.hairline}>
-            <Text style={styles.section}>Past Parties</Text>
+            <Text style={styles.section}>Past parties</Text>
             <View style={styles.grid}>
             {history.map((p) => (
               <View key={p.id} style={[styles.gridItem, { width: `${100 / cols}%` }]}>
               <PhonePartyCard
                 party={p}
-                mine={!!p.is_member}
+                mine={false}
                 onPrimary={() => open(p)}
                 onView={() => open(p)}
                 testID={`history-${p.id}`}

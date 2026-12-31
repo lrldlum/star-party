@@ -15,6 +15,7 @@ import {
 } from "../src/skyTileConfig";
 import { calibrationChipLabel, formatCaptureDate, rigCalibrationStatus } from "../src/rigCalibrationStatus";
 import { downloadCountdownLabel, partyHasImagingData } from "../src/partyExpiry";
+import { countLabel, hoursLabel as homeHoursLabel } from "../src/countLabel";
 import { formatForecast } from "../src/skyForecastMath";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,6 +83,15 @@ test("calibration status uses capture dates and the four rig kinds", () => {
   assert.equal(formatCaptureDate("2026-12-28"), "Dec 28, 2026");
 });
 
+test("count labels stay singular at one", () => {
+  assert.equal(countLabel(1, "member"), "1 member");
+  assert.equal(countLabel(2, "member"), "2 members");
+  assert.equal(countLabel(1, "sub"), "1 sub");
+  assert.equal(countLabel(1, "rig"), "1 rig");
+  assert.equal(homeHoursLabel(1), "1.0 hr");
+  assert.equal(homeHoursLabel(0), "0.0 hrs");
+});
+
 test("past-party download countdown and empty-party detection", () => {
   assert.equal(downloadCountdownLabel({ download_hours_left: 31 }), "Downloads expire in 31h");
   assert.equal(downloadCountdownLabel({ downloads_expired: true }), "Downloads expired");
@@ -109,7 +119,19 @@ test("Gear and Calibration share one rig library and the live HUD has Home", () 
   assert.match(live, /LiveHudBar/);
   assert.match(live, /gestureEnabled|LiveHudBar/);
   assert.match(home, /ProceduralSkyCanvas/);
+  assert.match(home, /height: 220/);
   assert.match(home, /home-logo/);
+  assert.match(read("src/ProceduralSkyCanvas.tsx"), /bortle <= 3/);
+  assert.match(read("src/CalibrationDetailSheet.tsx"), /sheet/);
+  assert.match(read("src/CalibrationPicker.tsx"), /sheet \? null/);
+  assert.match(read("src/PhoneEquipment.tsx"), /\+ Rotator/);
+  assert.match(read("app/party/index.tsx"), /Past parties/);
+  assert.doesNotMatch(read("app/party/index.tsx"), /Swipe left to delete/);
+  assert.match(read("app/party/index.tsx"), /backgroundColor: "#DC2626"/);
+  assert.match(read("app/party/index.tsx"), />Delete</);
+  assert.match(read("src/PhonePartyCard.tsx"), /return "View"/);
+  assert.match(read("src/communityFeed.ts"), /Orion Nebula stack/);
+  assert.doesNotMatch(read("src/communityFeed.ts"), /\bridge\b/i);
   assert.match(read("src/OpticalTrain.tsx"), /slotLabel/);
   assert.match(read("app/_layout.tsx"), /fullScreenGestureEnabled: true/);
 });
