@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, Text, View } from "react-native";
 import { api, getToken } from "../src/api";
 import { signOut } from "../src/session";
 import { lockPortrait } from "../src/landscapeLock";
@@ -9,6 +9,8 @@ import { phone } from "../src/phoneTokens";
 import { font } from "../src/theme";
 import { themedSheet } from "../src/themedStyles";
 import { TabErrorBoundary } from "../src/TabErrorBoundary";
+import { taggedPosts } from "../src/communityFeed";
+import { COMMUNITY_IMAGES } from "../src/communityImages";
 
 const ROWS = [
   { label: "Profile", href: "/profile" },
@@ -62,6 +64,20 @@ function MeScreen() {
         ))}
       </View>
       {signedIn ? (
+        <View testID="me-tagged-in" style={{ gap: 8 }}>
+          <Text style={styles.section}>Tagged in</Text>
+          {taggedPosts(name).map((post) => (
+            <Pressable key={post.id} style={styles.tagged} onPress={() => router.push(`/community/${post.id}` as never)} testID={`me-tagged-${post.id}`}>
+              <Image source={COMMUNITY_IMAGES[post.image]} style={styles.taggedImage} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowText}>{post.target} · SAMPLE</Text>
+                <Text style={styles.sub}>{post.partyName || post.title}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {signedIn ? (
         <Pressable style={styles.signOut} onPress={async () => { await signOut(); router.replace("/login"); }} testID="me-sign-out">
           <Text style={styles.signOutText}>Sign Out</Text>
         </Pressable>
@@ -90,4 +106,7 @@ const styles = themedSheet(() => ({
   chev: { color: phone.muted, fontSize: 20 },
   signOut: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   signOutText: { color: phone.live, fontFamily: font.sb, fontSize: 15 },
+  section: { color: phone.ink, fontFamily: font.b, fontSize: 16 },
+  tagged: { flexDirection: "row", gap: 10, alignItems: "center", backgroundColor: phone.surface, borderRadius: 12, padding: 8, borderWidth: 1, borderColor: phone.line },
+  taggedImage: { width: 56, height: 56, borderRadius: 8 },
 }));

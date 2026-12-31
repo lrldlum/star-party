@@ -47,7 +47,7 @@ test("each phone tab is wrapped so a render error cannot kill the process", () =
   assert.match(read("app/party/index.tsx"), /TabErrorBoundary/);
   assert.match(read("app/party/[id].tsx"), /TabErrorBoundary/);
   assert.match(read("app/library.tsx"), /TabErrorBoundary/);
-  assert.match(read("app/calibration.tsx"), /TabErrorBoundary/);
+  assert.match(read("app/calibration.tsx"), /Redirect|asiair/);
   assert.match(read("src/TabErrorBoundary.tsx"), /componentDidCatch/);
 });
 

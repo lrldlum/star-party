@@ -1,4 +1,4 @@
-// Seven phone destinations: Home, Parties, Live, Sky, Library, Calibration, Gear.
+// Six phone destinations: Home, Parties, Live, Sky, Library, Gear. Calibration lives on Gear.
 import { usePathname, useRouter } from "expo-router";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -49,7 +49,6 @@ const MAIN = [
   { href: "/party", label: "Live", testID: "tab-live", icon: "live" as const, live: true },
   { href: "/sky", label: "Sky", testID: "tab-sky", icon: "sky" as const },
   { href: "/library", label: "Library", testID: "tab-library", icon: "library" as const },
-  { href: "/calibration", label: "Calibration", testID: "tab-calibration", icon: "calibration" as const },
   { href: "/asiair", label: "Gear", testID: "tab-equipment", icon: "scope" as const },
 ] as const;
 

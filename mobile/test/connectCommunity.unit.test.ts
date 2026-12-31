@@ -10,14 +10,11 @@ import { isPortraitPath } from "../src/orientationPaths";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
-test("connect carousel lists ASIAIR, network share, Seestar, and the other supported sources", () => {
+test("connect carousel lists ASIAIR, network share, Seestar, and Other / folder", () => {
   const ids = CONNECT_DEVICES.map((item) => item.id);
-  assert.ok(ids.includes("asiair"));
-  assert.ok(ids.includes("smb"));
-  assert.ok(ids.includes("seestar"));
-  assert.ok(ids.includes("nina"));
-  assert.ok(ids.includes("stellarmate"));
+  assert.deepEqual(ids, ["asiair", "smb", "seestar", "other"]);
   assert.equal(deviceIndex("seestar") > 0, true);
+  assert.equal(CONNECT_DEVICES.length, 4);
 });
 
 test("last-used connect device is remembered", () => {
@@ -47,4 +44,8 @@ test("community feed sorts Top and New and labels sample posts", () => {
   assert.match(read("app/community/index.tsx"), /SAMPLE/);
   assert.match(read("src/CommunityPrompt.tsx"), /Post to Community/);
   assert.match(read("../docs/community-plan.md"), /community_posts/);
+  assert.match(read("../docs/community-plan.md"), /community_post_members/);
+  assert.match(read("app/me.tsx"), /Tagged in/);
+  assert.match(read("app/community/index.tsx"), /COMMUNITY_IMAGES/);
+  assert.doesNotMatch(read("src/PhoneTabBar.tsx"), /tab-calibration/);
 });

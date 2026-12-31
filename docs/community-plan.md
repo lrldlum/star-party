@@ -1,46 +1,58 @@
 # Community feed plan
 
-This batch ships a polished Community tab with clearly labeled sample posts, a detail view that loads real party session credits when a party id is available, and a local “Post to Community?” draft at the end of a session. The full public feed is not in this PR.
+This batch ships a labeled SAMPLE image feed, a detail view with tagged members, a Me → Tagged in section, and a local end-of-session draft. The public backend is not in this PR.
 
-## Why the full feature did not land here
+## Owner data model
 
-Star Party already has object storage (S3-compatible, used for rig photos) and party-level message reporting. It does not have community posts, likes, image variants, or a moderation queue. Adding those cleanly needs schema, upload processing, abuse handling, and retention rules. That is a separate change from the Connect / Live / Calibration batch.
+When someone posts a finished image, every party member is tagged automatically. The post appears on the feed and on each tagged member's profile, not only the poster's.
 
-## What the full backend needs
+### `community_posts`
 
-### Tables
+| column | notes |
+| --- | --- |
+| id | primary key |
+| party_id | the session the image came from |
+| poster_user_id | who uploaded the processed image |
+| image | object-storage key for the posted image |
+| target | target name snapshotted at post time |
+| integration | total integration seconds snapshotted at post time |
+| created_at | post time |
 
-- `community_posts`: id, author_user_id, party_id, target_label, caption, image_key, thumb_key, category, like_count, status (`pending` | `published` | `hidden` | `removed`), created_at, published_at
-- `community_likes`: post_id, user_id, created_at, unique(post_id, user_id)
-- `community_credits`: post_id, user_id, display_name, rig_name, subs, integration_s
-- `community_reports`: post_id, reporter_user_id, reason, created_at, resolved_at
+Also store thumb key, caption, category, like_count, and status (`pending` / `published` / `hidden`) when the live feed ships.
 
-Credits should be snapshotted at post time from the party member list and stack contribution rows so later rig edits do not rewrite history.
+### `community_post_members`
 
-### Storage
+Auto-populated from the party roster at post time. Later rig edits must not rewrite history.
 
-Reuse `backend/app/storage.py` and the existing bucket. Store originals under `community/{post_id}/original.jpg` and thumbs under `community/{post_id}/thumb.jpg`, the same pattern as `rig_photos/…`. Strip EXIF GPS before publish. Cap upload size and reject non-image payloads.
+| column | notes |
+| --- | --- |
+| post_id | parent post |
+| user_id | tagged member |
+| role | host, co-host, or contributor |
+| contribution | JSON: `{ rig, subs, integration }` |
 
-### Endpoints
+Unique `(post_id, user_id)`. Profile "Tagged in" is `community_post_members` joined to published posts.
+
+### Likes
+
+`community_likes`: `post_id`, `user_id`, `created_at`, unique `(post_id, user_id)`.
+
+## Storage and moderation
+
+Reuse `backend/app/storage.py`. Store `community/{post_id}/original.jpg` and `thumb.jpg`. Strip GPS EXIF. Members can report a post; repeated reports hide it pending review.
+
+## Endpoints for the full feature
 
 - `GET /api/community/posts?sort=top|new&category=`
-- `GET /api/community/posts/{id}` including credits, party name, date, integration, frame counts
-- `POST /api/community/posts` multipart image + party_id + caption; host or session creator only; party must be closed
-- `POST /api/community/posts/{id}/like` and `DELETE` to unlike
+- `GET /api/community/posts/{id}` including `community_post_members`
+- `GET /api/me/community/tagged` for the profile section
+- `POST /api/community/posts` — host or creator, closed party, image upload; server writes one `community_post_members` row per roster member
+- `POST` / `DELETE /api/community/posts/{id}/like`
 - `POST /api/community/posts/{id}/report`
-- Admin hide/remove routes next to the existing admin party tools
-
-### Moderation
-
-Reuse the party chat report idea: members can report, hosts cannot self-report, repeated reports hide the post pending review. Add a simple admin list. Do not auto-publish until the image scan and report checks pass if the club wants a queue; otherwise publish immediately and hide on report threshold.
-
-### Effort
-
-Schema + migrations, upload/resize, four to six routes, mobile composer, and moderation is a focused backend slice plus UI. It is larger than a stub and should land on its own branch with storage tests.
 
 ## This batch
 
-- Sample feed labeled SAMPLE
-- Detail credits from `GET /api/parties/{id}` when a sample or draft names a party
+- SAMPLE image feed using Star Party demo stacks
+- Detail credits from the sample `community_post_members` snapshot
+- Me → Tagged in lists those sample posts
 - Local draft key `sp-community-draft`
-- No public image upload
