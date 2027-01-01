@@ -73,6 +73,7 @@ test("welcome and login screens render the intro, Sign in CTA, and Back to welco
 
   // #128: unauthenticated / shows EpicHomeLogin instead of the old welcome screen.
   assert.match(welcome, /EpicHomeLogin/);
+  assert.match(welcome, /restoreStartupSession/);
   assert.match(welcome, /hasValidSession/);
 
   assert.match(starboard, /data-testid="welcome"/);

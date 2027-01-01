@@ -29,9 +29,10 @@ import { applyAppearanceDom, chromeColors, readAppearancePref, resolveAppearance
 import { applyPhoneAppearance } from "../src/phoneTokens";
 import { applyResolvedPalette } from "../src/theme";
 import { registerPushNotifications } from "../src/pushNotifications";
-import { lockForPath, lockLandscape } from "../src/landscapeLock";
+import { lockForPath } from "../src/landscapeLock";
 import { ConnectTabBar, isConnectShellPath } from "../src/ConnectTabBar";
 import { SplashIntroOverlay } from "../src/SplashIntroOverlay";
+import { RootErrorBoundary } from "../src/RootErrorBoundary";
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -55,7 +56,6 @@ export default function RootLayout() {
     // Served by the backend itself (unified web): nothing to hop to.
     if (!isSameOriginWeb()) void getServer().then((s) => launchServerCheck(s, setServer, { onEvent: (st, f) => diag(st, f) })).catch(() => {});
     void getToken().then((token) => { if (token) void registerPushNotifications(); }).catch(() => {});
-    void lockLandscape();
     if (Platform.OS === "web") {
       try {
         const doc = (globalThis as any).document;
@@ -87,16 +87,23 @@ export default function RootLayout() {
       } catch { /* no DOM */ }
     }
   }, []);
+  useEffect(() => {
+    if (!fontsLoaded && !fontError && !fontWaitOver) return;
+    try { SplashScreen.hide(); } catch { /* web / already hidden */ }
+    void SplashScreen.hideAsync().catch(() => {});
+  }, [fontsLoaded, fontError, fontWaitOver]);
   if (!fontsLoaded && !fontError && !fontWaitOver) return null;
   return (
     <GestureHandlerRootView style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <SafeAreaProvider style={{ flex: 1, height: "100%", minHeight: 0 }}>
     <NightModeProvider>
       <AppearanceProvider>
+        <RootErrorBoundary>
         <View style={{ flex: 1, height: "100%", minHeight: 0 }}>
           <ThemedApp />
           <SplashIntroOverlay />
         </View>
+        </RootErrorBoundary>
       </AppearanceProvider>
     </NightModeProvider>
     </SafeAreaProvider>

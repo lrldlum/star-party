@@ -91,7 +91,7 @@ async function withTimeout<T>(p: (signal: AbortSignal | undefined) => Promise<T>
 
 /** GET `server`/api/health. ok when it answers {"ok": true, "service": "stacktogether"}; a 429/503 (or any answer)
  * carrying Retry-After reports it (QA 44e5528 bug 1: the queue probe lost it because this was a boolean). */
-export async function probeServer(server: string, f: FetchLike = fetch as any, ms = 6000): Promise<ProbeResult> {
+export async function probeServer(server: string, f: FetchLike = fetch as any, ms = 5000): Promise<ProbeResult> {
   try {
     return await withTimeout(async (signal) => {
       const r = await f(`${server.replace(/\/$/, "")}/api/health`, { signal });
@@ -113,7 +113,7 @@ export async function isOurServer(server: string, f: FetchLike = fetch as any, m
 }
 
 /** The server the config file names (validated), or null. */
-export async function fetchConfiguredServer(url = CONFIG_URL, f: FetchLike = fetch as any, ms = 8000): Promise<string | null> {
+export async function fetchConfiguredServer(url = CONFIG_URL, f: FetchLike = fetch as any, ms = 5000): Promise<string | null> {
   if (!url) return null;
   try {
     return await withTimeout(async (signal) => {
@@ -224,7 +224,7 @@ export async function launchServerCheck(current: string, save: (url: string) => 
   for (;;) {
     let code = 0;
     try {
-      const r: { ok: boolean; status: number; text: () => Promise<string> } = await withTimeout((signal) => f(`${current.replace(/\/$/, "")}/api/health`, { signal }), 6000);
+      const r: { ok: boolean; status: number; text: () => Promise<string> } = await withTimeout((signal) => f(`${current.replace(/\/$/, "")}/api/health`, { signal }), 5000);
       code = r.status;
       if (r.ok) {
         const d = JSON.parse(await r.text());

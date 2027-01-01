@@ -6,6 +6,9 @@ import { CONNECT_DEVICES, OTHER_SOURCES, deviceIndex, readLastDevice, writeLastD
 import { DeviceArt } from "../src/DeviceArt";
 import { lockLandscape, lockPortrait } from "../src/landscapeLock";
 import { listMyParties } from "../src/parties";
+import { getServer } from "../src/api";
+import { probeServer } from "../src/serverConfig";
+import { ReconnectBanner, useReconnecting } from "../src/ReconnectBanner";
 import { AppearanceToggle } from "../src/Appearance";
 import { phone } from "../src/phoneTokens";
 import { font } from "../src/theme";
@@ -27,6 +30,7 @@ function ConnectScreen() {
   const connecting = busy || asiairState.phase === "discovering";
   const pageW = Math.max(280, width);
   const heroH = Math.round(height * 0.38);
+  const offline = useReconnecting();
 
   useEffect(() => { void lockPortrait(); }, []);
   const dots = useMemo(() => CONNECT_DEVICES.map((_, i) => i === index), [index]);
@@ -63,6 +67,20 @@ function ConnectScreen() {
         <Text style={styles.kicker}>Connect to…</Text>
         <AppearanceToggle compact />
       </View>
+      {offline ? (
+        <View testID="connect-offline">
+          <ReconnectBanner />
+          <Pressable
+            onPress={() => { void getServer().then((server) => probeServer(server)).catch(() => {}); }}
+            accessibilityRole="button"
+            accessibilityLabel="Retry"
+            testID="connect-offline-retry"
+            style={{ alignSelf: "center", minHeight: 36, paddingHorizontal: 14, justifyContent: "center" }}
+          >
+            <Text style={styles.helpText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <ScrollView
         horizontal
         contentOffset={{ x: start * pageW, y: 0 }}

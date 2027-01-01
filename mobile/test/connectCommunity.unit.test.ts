@@ -44,6 +44,7 @@ test("last-used connect device is remembered", () => {
 });
 
 test("Connect, Me, and Community stay portrait; live view stays landscape", () => {
+  assert.equal(isPortraitPath("/"), true);
   assert.equal(isPortraitPath("/connect"), true);
   assert.equal(isPortraitPath("/me"), true);
   assert.equal(isPortraitPath("/community/sample-1"), true);
