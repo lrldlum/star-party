@@ -73,6 +73,9 @@ def download_final_master(party_id: int, layer: str, fmt: str, request: Request)
         member = party_member(db, party, viewer)
         if viewer.id != party.host_user_id and member is None:
             raise HTTPException(status_code=403, detail="Join the party to download its final masters.")
+        from .party_logic import downloads_allowed
+        if not downloads_allowed(party):
+            raise HTTPException(status_code=410, detail="Downloads expired 48 hours after this party ended.")
         root = _stack_or_404(party_id)
         try:
             path, media = master_file(root, layer, fmt)

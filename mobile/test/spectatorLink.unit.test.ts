@@ -13,7 +13,7 @@ test("spectator watch URLs stay on the party server and never invent a host", ()
   assert.equal(spectatorWatchUrl("https://party.example:8741/", "sps_abc"), "https://party.example:8741/watch/sps_abc");
   assert.equal(spectatorActionLabel("desktop"), SPECTATOR_COPY);
   assert.equal(spectatorActionLabel("mobile"), SPECTATOR_SHARE);
-  assert.match(spectatorShareMessage("Ridge Night", "https://party.example/watch/sps_abc"), /Ridge Night/);
+  assert.match(spectatorShareMessage("Backyard Night", "https://party.example/watch/sps_abc"), /Backyard Night/);
   assert.equal(SPECTATOR_REVOKE, "Revoke Spectator Link");
 });
 

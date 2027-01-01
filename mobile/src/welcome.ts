@@ -5,7 +5,7 @@
 export const WELCOME_SIGN_IN_HREF = "/login" as const;
 export const WELCOME_SIGN_UP_HREF = "/signup" as const;
 export const WELCOME_BROWSE_HREF = "/party" as const;
-export const WELCOME_TONIGHT_HREF = "/(tabs)/tonight" as const;
+export const WELCOME_TONIGHT_HREF = "/connect" as const;
 export const WELCOME_DESKTOP_HOME_HREF = "/" as const;
 
 export const welcomeCopy = {

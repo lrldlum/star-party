@@ -90,7 +90,7 @@ function PhoneLibrary() {
           artName={r.target || r.party_name}
           thumb={thumb(r.thumb_url)}
           date={r.date}
-          meta={`${duration(r.integration_s)} · ${r.subs} subs`}
+          meta={`${duration(r.integration_s)} · ${r.subs === 1 ? "1 sub" : `${r.subs} subs`}`}
           rigs={r.rig_names?.length ? dedupeRigNames(r.rig_names).join(" · ") : `${r.rigs} contributing ${r.rigs === 1 ? "rig" : "rigs"}`}
           onView={r.party_id ? () => router.push({ pathname: "/party/[id]", params: { id: String(r.party_id) } }) : undefined}
           onExport={r.share_url ? () => shareFile(r.stack_id, r.share_url!, `${(r.target || "stack").replace(/[^\w.-]+/g, "_")}_${r.stack_id}.jpg`, "image/jpeg") : undefined}
@@ -128,7 +128,7 @@ function PhoneLibrary() {
               artName={t.target || ""}
               thumb={thumb(t.thumb_url)}
               date={t.date}
-              meta={`${duration(t.integration_s)} · ${t.subs} subs`}
+              meta={`${duration(t.integration_s)} · ${t.subs === 1 ? "1 sub" : `${t.subs} subs`}`}
               rigs="Target master"
               onExport={t.fits_url ? () => shareFile(`${t.target_id}${t.channel}`, t.fits_url!, `${(t.target || "target").replace(/[^\w.-]+/g, "_")}_${t.channel}.fits`, "application/fits") : undefined}
               busy={busy === `${t.target_id}${t.channel}`}

@@ -110,12 +110,13 @@ test("formatLiveMeta produces the compact v5 title-pill status (members live in 
 
 test("app.json locks landscape-only and party/[id] renders zoomable stream + chat simultaneously", () => {
   const appJson = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8"));
-  assert.equal(appJson.expo.orientation, "landscape", "app.json must lock orientation to landscape");
+  assert.equal(appJson.expo.orientation, "default", "app.json must allow portrait Connect and landscape stacking");
   assert.deepEqual(appJson.expo.ios.infoPlist.UISupportedInterfaceOrientations, [
+    "UIInterfaceOrientationPortrait",
     "UIInterfaceOrientationLandscapeLeft",
     "UIInterfaceOrientationLandscapeRight",
   ]);
-  assert.equal(appJson.expo.android.screenOrientation, "landscape");
+  assert.equal(appJson.expo.android.screenOrientation, "default");
 
   const room = fs.readFileSync(path.join(ROOT, "app/party/[id].tsx"), "utf8");
   assert.match(room, /<ZoomableLiveImage\b/);

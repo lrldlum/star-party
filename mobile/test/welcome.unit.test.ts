@@ -48,7 +48,7 @@ test("unauthenticated visitors see the welcome screen; a valid session bypasses 
   assert.equal(welcomeGate({ ready: false, authed: false }), "loading");
   assert.equal(welcomeGate({ ready: true, authed: false }), "welcome");
   assert.equal(welcomeGate({ ready: true, authed: true }), "app");
-  assert.equal(signedInHome(false), "/(tabs)/tonight");
+  assert.equal(signedInHome(false), "/connect");
   assert.equal(signedInHome(true), "/");
 });
 
@@ -73,6 +73,7 @@ test("welcome and login screens render the intro, Sign in CTA, and Back to welco
 
   // #128: unauthenticated / shows EpicHomeLogin instead of the old welcome screen.
   assert.match(welcome, /EpicHomeLogin/);
+  assert.match(welcome, /restoreStartupSession/);
   assert.match(welcome, /hasValidSession/);
 
   assert.match(starboard, /data-testid="welcome"/);

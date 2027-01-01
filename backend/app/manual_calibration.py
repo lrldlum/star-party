@@ -231,8 +231,10 @@ def save_selection(root: Path, kind: str, filter_name: str, source: str, master:
         combined = combine(frames)
         if kind == "flat" and float(np.median(combined)) <= 0:
             raise ValueError("The selected flat frames have no usable signal.")
+        from datetime import datetime, timezone
         record = {"kind": kind, "filter": filter_key(filter_name), "source": source, "master": master,
-                  "files": names, "metadata": meta, "warnings": warnings}
+                  "files": names, "metadata": meta, "warnings": warnings,
+                  "saved_at": datetime.now(timezone.utc).isoformat()}
         staged = Path(tmp) / "selection.fits"
         fits.writeto(staged, combined, fits.Header({"SPSELECT": json.dumps(record, ensure_ascii=True)}))
         from .engine.session import _replace

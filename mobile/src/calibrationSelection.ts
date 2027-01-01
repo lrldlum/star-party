@@ -6,7 +6,16 @@ export const key = (value: string | undefined) => {
 };
 
 type Source = "auto" | "local" | "asiair";
-export type Selection = { kind: CalibrationKind; filter: string; source: Source; master: boolean; files: string[]; warnings: string[] };
+export type Selection = {
+  kind: CalibrationKind;
+  filter: string;
+  source: Source;
+  master: boolean;
+  files: string[];
+  warnings: string[];
+  metadata?: Array<Record<string, unknown>>;
+  saved_at?: string | null;
+};
 export function calibrationEndpoint(rigId: number) {
   return `/api/me/rigs/${rigId}/calibration`;
 }

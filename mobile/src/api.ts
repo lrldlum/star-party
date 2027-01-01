@@ -4,6 +4,7 @@ import { clearWebTokenPersistence, fileKV, secureKV, setWebTokenPersistence } fr
 import { createRobustStore } from "./storage/robustStore";
 import { configureDiag, diag } from "./diag";
 import { type DownReason, launcherConfig, markServerDown, markServerUp, mayLeaveServer, recoverServer, sameOriginServer } from "./serverConfig";
+import { withAbortTimeout } from "./startupTimeout";
 import { webProfileName } from "./storage/webProfile";
 
 /** Star Party's permanent public address (named Cloudflare Tunnel, Nov 24 2026). */
@@ -148,18 +149,23 @@ function isDeadTunnel(response: Response) {
   return response.status === 404 && !(response.headers.get("content-type") || "").includes("json");
 }
 
-export async function api(path: string, options: RequestInit = {}) {
+export type ApiCallOptions = RequestInit & { timeoutMs?: number; recover?: boolean };
+
+export async function api(path: string, options: ApiCallOptions = {}) {
+  const { timeoutMs, recover = true, ...fetchOptions } = options;
   const server = await getServer();
   const token = await getToken();
-  const headers = new Headers(options.headers);
+  const headers = new Headers(fetchOptions.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+  if (fetchOptions.body && !(fetchOptions.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   let response: Response | null = null;
   let firstErr: unknown = null;
   try {
-    response = await fetch(server + path, { ...options, ...fetchCredentials(), headers });
+    response = timeoutMs && timeoutMs > 0
+      ? await withAbortTimeout((signal) => fetch(server + path, { ...fetchOptions, ...fetchCredentials(), headers, signal }), timeoutMs)
+      : await fetch(server + path, { ...fetchOptions, ...fetchCredentials(), headers });
   } catch (err) {
     firstErr = err;
   }
@@ -167,6 +173,10 @@ export async function api(path: string, options: RequestInit = {}) {
     // Served by this backend: there is no other server to move to. Show "Reconnecting…" and let the caller retry.
     markServerDown(server);
     if (!response) throw firstErr ?? new TypeError("server unreachable");
+  } else if ((!response || isDeadTunnel(response)) && recover === false) {
+    markServerDown(server);
+    if (!response) throw firstErr ?? new TypeError("server unreachable");
+    throw new TypeError("server unreachable");
   } else if (!response || isDeadTunnel(response)) {
     // The server is gone (usually a quick tunnel that was recreated under a new URL). First the stable config file
     // (serverConfig.ts: validated https URL whose /api/health answers our signature), then this build's default.
@@ -179,7 +189,9 @@ export async function api(path: string, options: RequestInit = {}) {
     const alt = next ?? (server !== fallback && mayLeaveServer(server, reason) ? fallback : null);
     if (alt) {
       try {
-        const r2 = await fetch(alt + path, { ...options, ...fetchCredentials(), headers });
+        const r2 = timeoutMs && timeoutMs > 0
+          ? await withAbortTimeout((signal) => fetch(alt + path, { ...fetchOptions, ...fetchCredentials(), headers, signal }), timeoutMs)
+          : await fetch(alt + path, { ...fetchOptions, ...fetchCredentials(), headers });
         if (!isDeadTunnel(r2)) {
           if (!next) await setServer(alt);
           response = r2;

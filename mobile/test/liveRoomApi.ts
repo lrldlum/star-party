@@ -9,7 +9,7 @@ const picture = () => (globalThis as { __STARPARTY_IMAGE?: string }).__STARPARTY
 
 function phoneParties() {
   return [
-    { id: 1, name: "Orion ridge", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 4, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: true }, { id: 2, display_name: "East pier", is_host: false, shooting: true }], target: { name: "M42 · Orion Nebula", ra: 83.8, dec: -5.4 }, stack: { accepted_count: 38, total_exposure: 3.1 * 3600, preview_url: picture() || null } },
+    { id: 1, name: "Backyard M42 session", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 4, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: true }, { id: 2, display_name: "East pier", is_host: false, shooting: true }], target: { name: "M42 · Orion Nebula", ra: 83.8, dec: -5.4 }, stack: { accepted_count: 38, total_exposure: 3.1 * 3600, preview_url: picture() || null } },
     { id: 2, name: "Andromeda deck", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 2, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: true }], target: { name: "M31 · Andromeda Galaxy", ra: 10.7, dec: 41.3 }, stack: { accepted_count: 22, total_exposure: 2.1 * 3600, preview_url: picture() || null } },
     { id: 3, name: "Pleiades watch", status: "live", state: "active", night_label: "Tonight", host: { id: 1, display_name: "Alex" }, is_host: true, is_member: true, member_count: 2, members: [{ id: 1, display_name: "Alex", is_host: true, shooting: false }], target: { name: "M45 · Pleiades", ra: 56.8, dec: 24.1 }, stack: { accepted_count: 14, total_exposure: 1.4 * 3600, preview_url: picture() || null } },
     { id: 4, name: "Rosette east", status: "live", state: "active", night_label: "Tonight", host: { id: 5, display_name: "Sam" }, is_host: false, is_member: false, member_count: 1, members: [], target: { name: "NGC 2244 · Rosette Cluster", ra: 97.9, dec: 4.9 }, stack: { accepted_count: 0, total_exposure: 0, preview_url: null }, distance_band_miles: 50, compatible: true },
@@ -286,12 +286,12 @@ export async function api(path: string, options: { method?: string } = {}) {
   if (path.startsWith("/api/library")) {
     return {
       stacks: [
-        { stack_id: "s1", party_id: 1, party_name: "Orion ridge", party_state: "ended", target: "M42 · Orion Nebula", date: "2026-12-18T04:10:00Z", subs: 42, integration_s: 3.2 * 3600, rigs: 1, rig_names: qaFixture() ? ["QA100 Rig A", "QA100_Rig_A"] : ["North pier", "Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s1/share.jpg" },
+        { stack_id: "s1", party_id: 1, party_name: "Backyard M42 session", party_state: "ended", target: "M42 · Orion Nebula", date: "2026-12-18T04:10:00Z", subs: 42, integration_s: 3.2 * 3600, rigs: 1, rig_names: qaFixture() ? ["QA100 Rig A", "QA100_Rig_A"] : ["North pier", "Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s1/share.jpg" },
         { stack_id: "s2", party_id: 2, party_name: "Andromeda deck", party_state: "ended", target: "M31 · Andromeda Galaxy", date: "2026-12-16T03:40:00Z", subs: 28, integration_s: 2.1 * 3600, rigs: 2, rig_names: ["Deck OSC", "East pier"], thumb_url: picture() || null, share_url: "/api/stacks/s2/share.jpg" },
       ],
       masters: [
-        { kind: "flat", rig: "Backyard rig", stack_id: "s1", party_id: 1, party_name: "Orion ridge", date: "2026-12-18T04:10:00Z", frames: 20, exptime_s: 2, notes: [], thumb_url: picture() || null },
-        { kind: "darkflat", rig: "Backyard rig", stack_id: "s1", party_id: 1, party_name: "Orion ridge", date: "2026-12-18T04:10:00Z", frames: 20, exptime_s: 2, notes: [], thumb_url: picture() || null },
+        { kind: "flat", rig: "Backyard rig", stack_id: "s1", party_id: 1, party_name: "Backyard M42 session", date: "2026-12-18T04:10:00Z", frames: 20, exptime_s: 2, notes: [], thumb_url: picture() || null },
+        { kind: "darkflat", rig: "Backyard rig", stack_id: "s1", party_id: 1, party_name: "Backyard M42 session", date: "2026-12-18T04:10:00Z", frames: 20, exptime_s: 2, notes: [], thumb_url: picture() || null },
       ],
       target_masters: [],
     };

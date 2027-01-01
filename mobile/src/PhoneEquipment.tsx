@@ -1,18 +1,20 @@
-// My Equipment for iPhone: visual optical train, calibration row, Test Connection, Save Rig.
+// My Equipment for iPhone: visual optical train, calibration status chips, Test Connection, Save Rig.
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Pressable, Text, View } from "react-native";
 import { api } from "./api";
 import { useEcosystemLabels } from "./useEcosystem";
 import { asiair, useAsiair } from "./asiair/rn/controller";
-import { CalibrationPicker } from "./CalibrationPicker";
-import { calibrationEndpoint, type Selection } from "./calibrationSelection";
+import { calibrationEndpoint } from "./calibrationSelection";
 import { font } from "./theme";
 import { phone } from "./phoneTokens";
 import { themedSheet } from "./themedStyles";
 import { AppearanceToggle } from "./Appearance";
 import { OpticalTrain, type TrainSlot } from "./OpticalTrain";
 import { LANDSCAPE_MODAL_ORIENTATIONS } from "./modalOrientations";
+import { CalibrationDetailSheet } from "./CalibrationDetailSheet";
+import { RIG_CALIBRATION_KINDS, calibrationChipLabel, rigCalibrationStatus, type SavedCalibration } from "./rigCalibrationStatus";
+import type { CalibrationKind } from "./asiair/names";
 
 type Rig = {
   id: number;
@@ -22,24 +24,9 @@ type Rig = {
   telescope?: { model?: string; aperture_mm?: number; focal_mm?: number };
   mount?: { model?: string };
   filter?: { model?: string } | null;
+  rotator?: { model?: string } | null;
+  computer?: { model?: string } | null;
 };
-
-type Saved = Selection & { metadata?: Array<Record<string, unknown>> };
-
-const CAL_CARDS = [
-  { key: "light", title: "Lights", kind: "light" as const },
-  { key: "dark", title: "Darks", kind: "dark" as const },
-  { key: "flat", title: "Flats", kind: "flat" as const },
-  { key: "bias", title: "Bias / Dark Flats", kind: "bias" as const },
-];
-
-function framesOf(rows: Saved[], kind: string, lights: number): { count: string; ready: boolean; status: string } {
-  if (kind === "light") return { count: String(lights), ready: lights > 0, status: lights > 0 ? "Compatible" : "None yet" };
-  const saved = rows.filter((row) => row.kind === kind || (kind === "bias" && row.kind === "darkflat"));
-  const frames = saved.reduce((sum, row) => sum + (row.files?.length || 0), 0);
-  const ready = saved.length > 0;
-  return { count: ready ? String(frames || saved.length) : "0", ready, status: ready ? "Compatible" : "Not set" };
-}
 
 export function PhoneEquipment() {
   const router = useRouter();
@@ -47,10 +34,9 @@ export function PhoneEquipment() {
   const gear = useEcosystemLabels();
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | undefined>();
-  const [rows, setRows] = useState<Saved[]>([]);
-  const [lights, setLights] = useState(0);
+  const [rows, setRows] = useState<SavedCalibration[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [calKind, setCalKind] = useState<string | null>(null);
+  const [calKind, setCalKind] = useState<CalibrationKind | null>(null);
   const online = asiairState.phase === "connected";
   const discovering = asiairState.phase === "discovering";
   const pill = online ? "Connected" : discovering ? "Searching…" : "Disconnected";
@@ -63,7 +49,6 @@ export function PhoneEquipment() {
       const current = list.find((row) => row.id === rigId) || list.find((row) => row.is_default) || list[0];
       if (current?.id) setRigId(current.id);
     }).catch(() => {});
-    api("/api/me").then((body) => { if (alive()) setLights(Number(body?.stats?.sub_count || 0)); }).catch(() => {});
   }
 
   useEffect(() => {
@@ -80,12 +65,13 @@ export function PhoneEquipment() {
   }, [rigId]);
 
   const rig = rigs.find((row) => row.id === rigId);
-  const filterModel = rig?.filter?.model?.trim() || "";
+  const rotatorModel = rig?.rotator?.model?.trim() || "";
   const slots: TrainSlot[] = useMemo(() => {
     const scope = rig?.telescope?.model?.trim();
     const camera = rig?.camera?.model?.trim();
     const mount = rig?.mount?.model?.trim();
-    return [
+    const computer = rig?.computer?.model?.trim() || gear.short;
+    const next: TrainSlot[] = [
       {
         key: "telescope",
         title: "Telescope",
@@ -99,26 +85,27 @@ export function PhoneEquipment() {
         spec: camera ? `${(rig?.camera?.color || "osc").toUpperCase()}${rig?.camera?.pixel_um ? ` · ${rig.camera.pixel_um} µm` : ""}` : "Not set",
       },
       {
-        key: "filter",
-        title: "Filter Wheel",
-        line: filterModel || "Not set",
-        spec: filterModel ? "Configured" : "Not configured",
-        dim: !filterModel,
-      },
-      {
         key: "mount",
         title: "Mount",
         line: mount || "Not set",
         spec: mount ? "Ready" : "Not set",
       },
       {
-        key: "controller",
-        title: gear.short,
-        line: gear.short,
+        key: "computer",
+        title: "Computer",
+        line: computer,
         spec: online ? "Connected" : "Disconnected",
       },
     ];
-  }, [rig, filterModel, gear.short, online]);
+    next.push({
+      key: "rotator",
+      title: rotatorModel ? "Rotator" : "+ Rotator",
+      line: rotatorModel || "Optional",
+      spec: rotatorModel ? "Camera rotator" : "Tap to add",
+      dim: !rotatorModel,
+    });
+    return next;
+  }, [rig, gear.short, online, rotatorModel]);
 
   return (
     <View style={styles.screen} testID="phone-equipment">
@@ -126,7 +113,7 @@ export function PhoneEquipment() {
         <Text style={styles.heading} accessibilityRole="header">My Equipment</Text>
         <View style={styles.headerRight}>
           <View style={styles.status} testID="equipment-status">
-            <View style={[styles.dot, { backgroundColor: online ? "#22C55E" : "#8EA0B5" }]} />
+            <View style={[styles.dot, { backgroundColor: online ? phone.ready : phone.muted }]} />
             <Text style={styles.support}>{pill}</Text>
           </View>
           <Pressable
@@ -148,26 +135,23 @@ export function PhoneEquipment() {
 
       <OpticalTrain slots={slots} onPress={() => router.push((rigId ? `/profile/rig?id=${rigId}` : "/profile/rig") as never)} />
 
-      <View style={styles.calRow} accessibilityLabel="Calibration cards">
-        {CAL_CARDS.map((item) => {
-          const meta = framesOf(rows, item.kind, lights);
+      <View style={styles.calRow} accessibilityLabel="Calibration status">
+        {RIG_CALIBRATION_KINDS.map((item) => {
+          const meta = rigCalibrationStatus(rows, item.kind, item.title);
           return (
             <Pressable
-              key={item.key}
-              style={styles.calCard}
-              onPress={() => setCalKind(item.key)}
+              key={item.kind}
+              style={styles.calChip}
+              onPress={() => setCalKind(item.kind)}
               testID={`calibration-card-${item.kind}`}
               accessibilityRole="button"
+              accessibilityLabel={calibrationChipLabel(meta)}
             >
-              <View style={styles.calHead}>
-                <View style={[styles.check, { backgroundColor: meta.ready ? "#22C55E" : phone.selected }]}>
-                  <Text style={styles.checkText}>{meta.ready ? "✓" : "·"}</Text>
-                </View>
-                <Text style={styles.calTitle} numberOfLines={1}>{item.title}</Text>
+              <View style={[styles.check, meta.ready ? styles.checkOn : styles.checkOff]}>
+                {meta.ready ? <Text style={styles.checkText}>✓</Text> : null}
               </View>
-              <Text style={styles.calCount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{meta.count}</Text>
-              <Text style={styles.calStatus} numberOfLines={1}>{meta.status}</Text>
-              <View style={styles.track}><View style={[styles.fill, { width: meta.ready ? "100%" : "8%" }]} /></View>
+              <Text style={styles.calTitle} numberOfLines={1}>{item.title}</Text>
+              <Text style={styles.calDate} numberOfLines={1}>{meta.ready ? (meta.capturedLabel || "Uploaded") : "Missing"}</Text>
             </Pressable>
           );
         })}
@@ -212,15 +196,13 @@ export function PhoneEquipment() {
         </Pressable>
       </Modal>
 
-      <Modal visible={!!calKind} transparent animationType="fade" onRequestClose={() => setCalKind(null)} supportedOrientations={[...LANDSCAPE_MODAL_ORIENTATIONS]}>
-        <View style={styles.scrim}>
-          <View style={styles.calSheet}>
-            <Text style={styles.heading}>{CAL_CARDS.find((item) => item.key === calKind)?.title || "Calibration"}</Text>
-            {rigId ? <CalibrationPicker rigId={rigId} onChange={setRows} /> : <Text style={styles.hint}>Save an imaging rig to set calibration sources.</Text>}
-            <Pressable onPress={() => setCalKind(null)} style={styles.save}><Text style={styles.saveText}>Done</Text></Pressable>
-          </View>
-        </View>
-      </Modal>
+      <CalibrationDetailSheet
+        visible={!!calKind}
+        kind={calKind}
+        rigId={rigId}
+        onClose={() => setCalKind(null)}
+        onChange={setRows}
+      />
     </View>
   );
 }
@@ -237,15 +219,13 @@ const styles = themedSheet(() => ({
   picker: { alignSelf: "flex-start", height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: phone.surface, borderWidth: 1, borderColor: phone.line, justifyContent: "center" },
   pickerText: { color: phone.ink, fontFamily: font.sb, fontSize: 12 },
   calRow: { flexDirection: "row", gap: 8 },
-  calCard: { flex: 1, minWidth: 0, backgroundColor: phone.surface, borderRadius: 12, padding: 8, borderWidth: 1, borderColor: phone.line, gap: 4 },
-  calHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  check: { width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  checkText: { color: "#FFFFFF", fontSize: 10, fontFamily: font.b },
-  calTitle: { color: phone.ink, fontFamily: font.b, fontSize: 11, flex: 1 },
-  calCount: { color: phone.ink, fontFamily: font.b, fontSize: 16, fontVariant: ["tabular-nums"] },
-  calStatus: { color: phone.teal, fontFamily: font.m, fontSize: 11 },
-  track: { height: 4, borderRadius: 2, backgroundColor: phone.selected, overflow: "hidden", marginTop: 4 },
-  fill: { height: 4, backgroundColor: phone.teal },
+  calChip: { flex: 1, minWidth: 0, minHeight: 44, backgroundColor: phone.surface, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 6, borderWidth: 1, borderColor: phone.line, flexDirection: "row", alignItems: "center", gap: 6 },
+  check: { width: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  checkOn: { backgroundColor: phone.ready },
+  checkOff: { borderWidth: 1.5, borderColor: phone.muted, backgroundColor: "transparent" },
+  checkText: { color: "#FFFFFF", fontSize: 11, fontFamily: font.b },
+  calTitle: { color: phone.ink, fontFamily: font.b, fontSize: 11 },
+  calDate: { color: phone.muted, fontFamily: font.m, fontSize: 10, flex: 1 },
   actions: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: "auto" },
   outline: { height: 32, paddingHorizontal: 14, borderRadius: 16, borderWidth: 1, borderColor: phone.line, justifyContent: "center" },
   outlineText: { color: phone.ink, fontFamily: font.sb, fontSize: 12 },
@@ -257,6 +237,5 @@ const styles = themedSheet(() => ({
   sheet: { backgroundColor: phone.surface, borderRadius: 12, padding: 8 },
   sheetRow: { minHeight: 36, justifyContent: "center", paddingHorizontal: 10 },
   sheetText: { color: phone.ink, fontFamily: font.sb, fontSize: 13 },
-  calSheet: { backgroundColor: phone.surface, borderRadius: 12, padding: 12, maxHeight: "90%", gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
 }));

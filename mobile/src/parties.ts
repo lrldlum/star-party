@@ -60,6 +60,11 @@ export type PartySummary = {
   history_label?: string;
   can_reopen?: boolean;
   rights?: { end?: boolean } | null;
+  can_delete?: boolean;
+  downloads_expired?: boolean;
+  download_hours_left?: number | null;
+  download_expires_at?: string | null;
+  has_imaging_data?: boolean;
   host_mode?: HostMode | string | null;
   max_members?: number | null;
   stacking?: { mode?: string; preview_edge?: number; bin_factor?: number; full_res_raw?: boolean; note?: string } | null;
@@ -89,6 +94,10 @@ export async function listJoinable(): Promise<PartySummary[]> {
 
 export async function joinParty(id: number | string) {
   return api(`/api/parties/${encodeURIComponent(String(id))}/join`, { method: "POST" });
+}
+
+export async function deleteParty(id: number | string) {
+  return api(`/api/parties/${encodeURIComponent(String(id))}`, { method: "DELETE" });
 }
 
 export async function leaveParty(id: number | string, removeSubs = false) {

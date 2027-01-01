@@ -4,7 +4,7 @@
     "slug": "stacktogether",
     "scheme": "stacktogether",
     "version": "1.0.3.4",
-    "orientation": "landscape",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "assetBundlePatterns": ["**/*"],
     "splash": {
@@ -18,10 +18,12 @@
       "bundleIdentifier": "com.polaroytech.starparty",
       "infoPlist": {
         "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
           "UIInterfaceOrientationLandscapeLeft",
           "UIInterfaceOrientationLandscapeRight"
         ],
         "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
           "UIInterfaceOrientationLandscapeLeft",
           "UIInterfaceOrientationLandscapeRight"
         ],
@@ -43,7 +45,7 @@
     },
     "android": {
       "package": "com.polaroytech.starparty",
-      "screenOrientation": "landscape",
+      "screenOrientation": "default",
       "usesCleartextTraffic": true,
       "permissions": [
         "INTERNET",

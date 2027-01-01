@@ -41,14 +41,14 @@ test("Live Select opens the real calibration file picker in a landscape Modal", 
 
 test("sidebar lists all seven phone tabs and replaces routes", () => {
   const bar = read("src/PhoneTabBar.tsx");
-  for (const id of ["tab-home", "tab-parties", "tab-live", "tab-sky", "tab-library", "tab-calibration", "tab-equipment"]) {
+  for (const id of ["tab-home", "tab-parties", "tab-live", "tab-sky", "tab-library", "tab-equipment"]) {
     assert.match(bar, new RegExp(id));
   }
   assert.match(bar, /label: "Library"/);
-  assert.match(bar, /label: "Calibration"/);
+  assert.doesNotMatch(bar, /tab-calibration/);
   assert.match(bar, /router\.replace/);
   assert.match(bar, /phone-tab-scroll/);
   assert.match(bar, /width: hidden \? 0 : width/);
-  assert.match(read("app/calibration.tsx"), /phone-calibration|PhoneCalibration/);
+  assert.match(read("app/calibration.tsx"), /Redirect|asiair/);
   assert.match(read("app/library.tsx"), /phone-library/);
 });

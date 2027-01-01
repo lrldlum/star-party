@@ -82,6 +82,9 @@ import { AppearanceToggle, useAppearance } from "../../src/Appearance";
 import { LIVE_CANVAS, statusBarStyle } from "../../src/appearancePref";
 import { phoneHudPad } from "../../src/phoneRail";
 import { usePhoneInsets } from "../../src/PhoneTabBar";
+import { LiveHudBar } from "../../src/LiveHudBar";
+import { CommunityPrompt } from "../../src/CommunityPrompt";
+import { lockLandscape } from "../../src/landscapeLock";
 import { loadLiveForecast } from "../../src/skyForecast";
 import { TabErrorBoundary } from "../../src/TabErrorBoundary";
 import { LANDSCAPE_MODAL_ORIENTATIONS } from "../../src/modalOrientations";
@@ -132,6 +135,8 @@ function PhonePartyRoom() {
   const [rigs, setRigs] = useState<Rig[]>([]);
   const [rigId, setRigId] = useState<number | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [communityPrompt, setCommunityPrompt] = useState(false);
+  const communityPrompted = useRef(false);
   const [spectatorOn, setSpectatorOn] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [qrUrl, setQrUrl] = useState("");
@@ -525,6 +530,16 @@ function PhonePartyRoom() {
     return () => { live = false; };
   }, [activeRig]);
 
+  useEffect(() => { void lockLandscape(); }, []);
+  useEffect(() => {
+    const party = data?.party;
+    if (!party) return;
+    if (!communityPrompted.current && party.status === "closed" && (party.is_host || party.is_acting_host)) {
+      communityPrompted.current = true;
+      setCommunityPrompt(true);
+    }
+  }, [data]);
+
   if (!data) {
     return (
         <View style={[styles.screen, { paddingTop: 8, paddingLeft: phoneHudPad(ins.left), paddingRight: phoneHudPad(ins.right) }]}>
@@ -789,28 +804,14 @@ function PhonePartyRoom() {
       <StatusBar hidden style={statusBarStyle(resolved, !dash)} />
       {dash ? (
         <View style={{ flex: 1, minHeight: 0, backgroundColor: colors.bg }} testID="live-hud">
-          <View style={{ height: 38, flexDirection: "row", alignItems: "center", paddingLeft: phoneHudPad(ins.left), paddingRight: phoneHudPad(ins.right), gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line, backgroundColor: colors.bg }} testID="live-hud-top">
-            <Pressable onPress={() => router.push("/party")} accessibilityRole="button" accessibilityLabel="Back to Parties" testID="live-hud-back">
-              <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 12 }}>☰ Parties</Text>
-            </Pressable>
-            <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 12 }} numberOfLines={1}>Star Party</Text>
-            {showLivePill(party) ? <Text style={{ color: "#FF453A", fontFamily: font.b, fontSize: 11 }}>● LIVE</Text> : null}
-            <Text style={{ color: colors.ink, fontFamily: font.sb, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>{party.target?.name || shortName}</Text>
-            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{stack?.accepted_count ?? 0} subs</Text>
-            <Text style={{ color: colors.ink, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>{integrationLine}</Text>
-            <Text style={{ color: colors.muted, fontFamily: font.m, fontSize: 11, fontVariant: ["tabular-nums"] }} numberOfLines={1}>Bortle {liveBortle !== "—" ? liveBortle : (party.viewer_location?.bortle ?? party.bortle ?? "—")}</Text>
-            <View style={{ flex: 1 }} />
-            <AppearanceToggle compact />
-            <Pressable onPress={() => router.push("/settings")} accessibilityRole="button" accessibilityLabel="Settings" style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
-              <Icon name="more" size={16} color={colors.ink} />
-            </Pressable>
-            <Pressable onPress={() => setLiveTab("frames")} accessibilityRole="button" accessibilityLabel="Fullscreen" testID="live-hud-fullscreen" style={{ paddingHorizontal: 6, height: 28, justifyContent: "center" }}>
-              <Text style={{ color: colors.acc, fontFamily: font.b, fontSize: 11 }}>Full</Text>
-            </Pressable>
-            <Pressable onPress={openTools} accessibilityRole="button" accessibilityLabel="Party tools and details" testID="party-tools-btn" style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
-              <Icon name="more" size={16} color={colors.ink} />
-            </Pressable>
-          </View>
+          <LiveHudBar
+            leftInset={ins.left}
+            rightInset={ins.right}
+            onHome={() => { router.replace("/connect"); }}
+            onSettings={() => router.push("/settings")}
+            onFull={() => setLiveTab("frames")}
+            onCollect={openWizard}
+          />
           <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
             <View style={{ flex: 0.74, minWidth: 0, backgroundColor: LIVE_CANVAS }} testID="live-dashboard-canvas">
               {stack?.preview_url ? (
@@ -860,6 +861,7 @@ function PhonePartyRoom() {
                 <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 6, gap: 4 }}>
                   {inspectTab === "rigs" ? (
                     <>
+                      <Text style={{ color: colors.muted, fontFamily: font.sb, fontSize: 10, letterSpacing: 0.4 }} testID="live-party-header">Party</Text>
                       <Text style={{ color: colors.ink, fontFamily: font.b, fontSize: 13 }} numberOfLines={1}>{party.name || shortName}</Text>
                       <Text style={{ color: colors.muted, fontFamily: font.r, fontSize: 11 }} numberOfLines={1}>{party.target?.name || shortName}</Text>
                       <Text style={{ color: colors.acc, fontFamily: font.m, fontSize: 11 }} numberOfLines={1}>Calibration Master · {party.party_calibration?.insufficient ? "Missing" : "Active"}</Text>
@@ -1169,7 +1171,7 @@ function PhonePartyRoom() {
                     {boardOpen && data.leaderboard?.length ? (
                       <View style={{ paddingHorizontal: 14, paddingBottom: 10, gap: 4 }} testID="leaderboard-rows">
                         {data.leaderboard.map((row: any, i: number) => (
-                          <Text key={row.display_name} style={styles.sub}>{i + 1}. {row.display_name} · {row.minutes} min · {row.sub_count} subs</Text>
+                          <Text key={row.display_name} style={styles.sub}>{i + 1}. {row.display_name} · {row.minutes} min · {row.sub_count === 1 ? "1 sub" : `${row.sub_count} subs`}</Text>
                         ))}
                       </View>
                     ) : null}
@@ -1251,6 +1253,13 @@ function PhonePartyRoom() {
           />
         </View>
       )}
+      <CommunityPrompt
+        visible={communityPrompt}
+        partyId={Number(id)}
+        partyName={party.name || shortName}
+        target={party.target?.name || shortName}
+        onClose={() => setCommunityPrompt(false)}
+      />
     </View>
   );
 }

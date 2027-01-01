@@ -1,5 +1,9 @@
 import { api, ApiError, clearTokenPersistence, getToken, setToken } from "./api";
 import { markSplashAfterSignOut } from "./splashIntro";
+import { STARTUP_TIMEOUT_MS } from "./startupTimeout";
+import { restoreStartupSession as restoreLocalSession } from "./startupSession";
+
+export { startupDestination } from "./startupSession";
 
 function clearBrowserSession() {
   try {
@@ -17,17 +21,24 @@ function clearBrowserSession() {
 }
 
 /** True when a stored token or same-origin session cookie still belongs to a signed-in user. */
-export async function hasValidSession(): Promise<boolean> {
+export async function hasValidSession(opts: { timeoutMs?: number } = {}): Promise<boolean> {
   try {
-    await api("/api/me");
+    await api("/api/me", { timeoutMs: opts.timeoutMs ?? STARTUP_TIMEOUT_MS, recover: false });
     return true;
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       try { await setToken(null); } catch { /* memory clear is enough */ }
       clearBrowserSession();
+      return false;
     }
-    return false;
+    // Unreachable or timed out: keep a local token so Connect can open offline.
+    try { return !!(await getToken()); } catch { return false; }
   }
+}
+
+/** Local restore only. Never waits on the API, so the first screen can render. */
+export async function restoreStartupSession(): Promise<{ authed: boolean }> {
+  return restoreLocalSession({ restoreCookie: restoreTokenFromCookie, getToken });
 }
 
 /** Drop the server cookie and every local copy of the session, then the caller returns to Home + Login. */

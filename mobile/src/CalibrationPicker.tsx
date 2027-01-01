@@ -54,9 +54,9 @@ async function loadHostFile(kind: CalibrationKind, drive: string, frame: RemoteF
   return data;
 }
 
-export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATION_KINDS, lights = NO_LIGHTS, onChange }: {
+export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATION_KINDS, lights = NO_LIGHTS, onChange, sheet = false }: {
   rigId?: number; initialFilter?: string; kinds?: readonly CalibrationKind[]; lights?: RemoteSub[];
-  onChange?: (rows: Selection[]) => void;
+  onChange?: (rows: Selection[]) => void; sheet?: boolean;
 }) {
   const connection = useAsiair();
   const host = Platform.OS === "web" && Boolean(document.querySelector('meta[name="starparty-local-host"]'));
@@ -226,33 +226,38 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
     });
   }
 
-  const sourceLabels = { auto: rows.length ? "Skip" : "Auto", local: "Local computer files", asiair: "Manual ASIAIR selection" };
+  const sourceLabels = sheet
+    ? { auto: rows.length ? "Skip" : "Auto", local: "Local files", asiair: "ASIAIR" }
+    : { auto: rows.length ? "Skip" : "Auto", local: "Local computer files", asiair: "Manual ASIAIR selection" };
   const connected = connection.phase === "connected";
   const availableDrives = connected ? [...new Set(connection.calibration[kind].map((sub) => sub.share))]
     .map((share) => ({ id: share, label: share })) : drives;
 
-  return <View style={[styles.card, { gap: 12 }]} testID="calibration-picker">
-    <Text accessibilityRole="header" style={[styles.stepTitle, { fontSize: 20, fontWeight: "700" }]}>Calibration sources</Text>
+  return <View style={[sheet ? { gap: 8 } : styles.card, { gap: sheet ? 8 : 12 }]} testID="calibration-picker">
+    {sheet ? null : <Text accessibilityRole="header" style={[styles.stepTitle, { fontSize: 20, fontWeight: "700" }]}>Calibration sources</Text>}
     {!rigId ? <Text style={styles.mutedSmall}>Save or choose an imaging rig to set its calibration sources.</Text> : <>
-      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+      {sheet || kinds.length === 1 ? null : <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
         {kinds.map((value) => <Choice key={value} title={labels[value]} active={value === kind} disabled={!!busy}
           onPress={() => { reset(); setKind(value); }} />)}
+      </View>}
+      <View style={{ gap: 6 }}>
+        <Text style={styles.mutedSmall}>Source</Text>
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          {(Object.keys(sourceLabels) as Source[]).map((value) => <Choice key={value} title={sourceLabels[value]}
+            active={source === value} disabled={!!busy || !loaded} onPress={() => { reset(); setMode(value); }} />)}
+        </View>
       </View>
       <View style={{ gap: 6 }}>
         <Text style={styles.mutedSmall}>Filter</Text>
-        <TextInput style={styles.input} accessibilityLabel="Calibration filter" placeholder="No filter"
+        {sheet ? null : <TextInput style={styles.input} accessibilityLabel="Calibration filter" placeholder="No filter"
         placeholderTextColor={colors.muted} value={filter} maxLength={100} editable={!busy}
-        onChangeText={(value) => { reset(); setFilter(value); }} />
+        onChangeText={(value) => { reset(); setFilter(value); }} />}
       </View>
       {!!filters.length && <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
         {filters.map((value) => <Choice key={value} title={value || "No filter"} active={value === key(filter)} disabled={!!busy}
           onPress={() => { reset(); setFilter(value); }} />)}
       </View>}
-      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-        {(Object.keys(sourceLabels) as Source[]).map((value) => <Choice key={value} title={sourceLabels[value]}
-          active={source === value} disabled={!!busy || !loaded} onPress={() => { reset(); setMode(value); }} />)}
-      </View>
-      {saved && source === saved.source && <View style={{ gap: 4 }}>
+      {saved && source === saved.source && !sheet && <View style={{ gap: 4 }}>
         <Text testID="calibration-saved-status" style={[styles.okLine, isDesktopStarboard() && { color: "#9BE7C4" }]}>{saved.files.length} {saved.master ? "master" : "frames"} saved · {saved.filter || "No filter"}</Text>
         {saved.files.map((name, index) => <Text key={index} style={styles.mutedSmall}>{name}</Text>)}
         {saved.warnings.map((warning, index) => <Text key={index} style={styles.mutedSmall}>{warning}</Text>)}
@@ -266,7 +271,7 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
         <Choice title="Use a prepared master" checkbox active={master} onPress={() => setMaster(!master)} disabled={!!busy} />
         {local.map((file) => <Text key={file.id} style={styles.mutedSmall}>{file.name}</Text>)}
       </> : isDesktopHostShell() ? <Text style={styles.mutedSmall}>Open the Windows desktop app to choose local files.</Text> : <>
-        <Choice title="Choose files from this iPhone" onPress={() => void choose(false)} disabled={!!busy} />
+        <Choice title={sheet ? "Choose files" : "Choose files from this iPhone"} onPress={() => void choose(false)} disabled={!!busy} />
         {local.map((file) => <Text key={file.id} style={styles.mutedSmall}>{file.name}</Text>)}
       </>)}
       {source === "asiair" && <>
@@ -283,11 +288,11 @@ export function CalibrationPicker({ rigId, initialFilter = "", kinds = CALIBRATI
           title={`${frame.name}\n${frame.filter || "No filter"} · ${frame.date?.slice(0, 10) || "Date unavailable"} · ${frame.exposure != null ? frame.exposure + "s" : "Exposure unavailable"}`}
           onPress={() => setSelected(selected.includes(frame.path) ? selected.filter((id) => id !== frame.path) : [...selected, frame.path])} />)}
       </>}
-      <Text style={styles.mutedSmall}>{rows.length ? "Only picked frames apply. Clear all selections to restore Auto." : "Star Party automatically matches calibration frames until you save a selection."}</Text>
+      {sheet ? null : <Text style={styles.mutedSmall}>{rows.length ? "Only picked frames apply. Clear all selections to restore Auto." : "Star Party automatically matches calibration frames until you save a selection."}</Text>}
       {((source === "auto" && saved) || (source === "local" && local.length > 0) || (source === "asiair" && picked.length > 0)) &&
         <Choice title={source === "auto" ? rows.length === 1 ? "Clear selection and use Auto" : "Clear selection" : "Save selection"} primary={source !== "auto"} disabled={!!busy}
           onPress={() => void save()} />}
-      {saved && <Text style={styles.mutedSmall}>Changes apply as new lights arrive.</Text>}
+      {saved && !sheet && <Text style={styles.mutedSmall}>Changes apply as new lights arrive.</Text>}
       {!!busy && <Text style={styles.okLine} accessibilityLiveRegion="polite">{busy}</Text>}
     </>}
     {!!error && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}

@@ -102,13 +102,13 @@ test("city/ZIP search, negative coordinates, and location persistence refresh th
   assert.equal(validCoord(".", "-110"), false);
 
   writeLocalLocation({
-    label: "Dark ridge",
+    label: "Dark site",
     latitude: -68.77,
     longitude: -12.5,
     source: "profile",
   });
   assert.equal(readLocalLocation()?.latitude, -68.77);
-  assert.equal(readLocalLocation()?.label, "Dark ridge");
+  assert.equal(readLocalLocation()?.label, "Dark site");
   assert.equal(readLocalLocation()?.longitude, -12.5);
   assert.match(read("src/observingLocation.ts"), /export async function saveObservingLocation/);
   assert.match(read("src/observingLocation.ts"), /\/api\/me\/location/);

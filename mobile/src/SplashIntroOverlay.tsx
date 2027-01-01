@@ -151,6 +151,7 @@ export function SplashIntroOverlay() {
     } catch {
       if (cold) showSplash();
       setReady(true);
+      hideNativeSplash();
     } finally {
       deciding.current = false;
     }
@@ -158,6 +159,11 @@ export function SplashIntroOverlay() {
 
   useEffect(() => {
     void evaluateReplay(true);
+    const failSafe = setTimeout(() => {
+      setReady(true);
+      hideNativeSplash();
+    }, 2500);
+    return () => clearTimeout(failSafe);
   }, [evaluateReplay]);
 
   useEffect(() => {

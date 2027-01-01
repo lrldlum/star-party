@@ -57,7 +57,7 @@ test("iPhone wave-2 screens use the phone cards, timeline, library, and equipmen
   assert.match(live, /\/timeline/);
   assert.match(live, /PhoneImmersive/);
   assert.match(equipment, /Find ASIAIR/);
-  assert.match(equipment, /Dark Flats/);
+  assert.match(equipment, /RIG_CALIBRATION_KINDS|Dark Flats/);
   assert.match(equipment, /calibration-card-\$\{item.kind\}/);
   assert.match(equipment, /Save Rig/);
   assert.equal(equipment.includes("synthetic flat"), false);

@@ -978,6 +978,7 @@ def party_payload(db: Session, party: Party, viewer: User | None) -> dict:
         "my_role": role,
         "my_join_status": join_status,
         "rights": rights_for(operate) if role and operate else None,
+        **_cleanup_fields(db, party, viewer),
         **_failover_fields(db, party, viewer),
         "framing": framing_state(db, party.id),
         "vetoes": veto_payload(db, party.id),
@@ -1651,6 +1652,8 @@ def chat_unread(db: Session, party: Party, member) -> int:
 NAME_MAX = 60
 # No subs, joins, votes, or host actions for this long closes the party. PARTY_IDLE_HOURS overrides it.
 IDLE_END_HOURS = 24.0
+PARTY_MAX_HOURS = 24.0
+DOWNLOAD_WINDOW_HOURS = 48.0
 REOPEN_DAYS = 7.0
 INACTIVITY_NOTE = (
     "This party was closed for inactivity. Stacks, frames, and member data are kept. "
@@ -1800,6 +1803,100 @@ def last_activity(party: Party, activity: dict[int, datetime] | None = None, db:
     return max(stamps)
 
 
+def party_has_imaging_data(party: Party, db: Session | None = None) -> bool:
+    target = db.get(Target, party.target_id) if db is not None and party.target_id else None
+    stack = party_stack_summary(target, party.id) or {}
+    accepted = int(stack.get("accepted_count") or 0)
+    received = int(stack.get("received_count") or 0)
+    return accepted > 0 or received > 0
+
+
+def download_window(party: Party, now: datetime | None = None) -> dict:
+    now = _as_utc(now) or utcnow()
+    closed = _as_utc(party.closed_at)
+    if party.status != "closed" or closed is None:
+        return {"downloads_expired": False, "download_hours_left": None, "download_expires_at": None}
+    expires = closed + timedelta(hours=DOWNLOAD_WINDOW_HOURS)
+    left = max(0, int((expires - now).total_seconds() // 3600 + (1 if (expires - now).total_seconds() % 3600 else 0)))
+    expired = now >= expires
+    return {
+        "downloads_expired": expired,
+        "download_hours_left": 0 if expired else left,
+        "download_expires_at": _iso_utc(expires),
+    }
+
+
+def downloads_allowed(party: Party | None, now: datetime | None = None) -> bool:
+    if party is None or party.status != "closed":
+        return True
+    return not download_window(party, now)["downloads_expired"]
+
+
+def _cleanup_fields(db: Session, party: Party, viewer: User | None) -> dict:
+    has_data = party_has_imaging_data(party, db)
+    host = bool(viewer and viewer.id == party.host_user_id)
+    return {
+        "has_imaging_data": has_data,
+        "can_delete": host and not has_data,
+        **download_window(party),
+    }
+
+
+def auto_end_after_start(db: Session, party: Party, now: datetime | None = None) -> bool:
+    """Parties that already have frames or stacks close 24 hours after they start."""
+    if party.status == "closed":
+        return False
+    if not party_has_imaging_data(party, db):
+        return False
+    now = _as_utc(now) or utcnow()
+    start = _as_utc(getattr(party, "session_starts_at", None)) or _as_utc(party.created_at)
+    if start is None or now - start < timedelta(hours=PARTY_MAX_HOURS):
+        return False
+    if party.status == "voting":
+        close_voting(db, party)
+        db.refresh(party)
+    remember_open_status(party)
+    party.status = "closed"
+    party.closed_at = now
+    party.close_reason = "duration"
+    name = party_name(db, party)
+    db.add(PartyMessage(party_id=party.id, user_id=None, kind="system",
+                        body="This party ended after 24 hours. Downloads stay available for 48 hours."))
+    db.add(Notification(
+        user_id=party.host_user_id,
+        title="Party ended",
+        body=f"{name} ended after 24 hours. Downloads stay available for 48 hours.",
+    ))
+    db.commit()
+    party_end_cache.forget(party.id)
+    db.refresh(party)
+    _publish_deferred_masters(party.id)
+    notify_party_closed(party.id)
+    from .party_recap import try_generate_recap
+    try_generate_recap(db, party)
+    return True
+
+
+def delete_empty_party(db: Session, party: Party, viewer: User) -> None:
+    from sqlalchemy import delete
+    from .models import (
+        FramingLock, Invite, Nomination, PartyMember, PartyMute, PartyPin, PartyReport, PartyRsvp,
+        RigFilterGoal, Vote, VoteVeto,
+    )
+
+    if viewer.id != party.host_user_id:
+        raise PermissionError("Only the host can delete this party.")
+    if party_has_imaging_data(party, db):
+        raise ValueError("This party has frames or stacks, so it cannot be deleted.")
+    pid = party.id
+    for model in (Vote, VoteVeto, Nomination, PartyReport, PartyMessage, PartyMute, PartyMember,
+                  PartyRsvp, RigFilterGoal, FramingLock, Invite, PartyPin):
+        db.execute(delete(model).where(model.party_id == pid))
+    db.delete(party)
+    db.commit()
+    party_end_cache.forget(pid)
+
+
 def auto_end_if_idle(db: Session, party: Party, activity: dict[int, datetime] | None = None,
                      now: datetime | None = None) -> bool:
     """No subs, joins, votes, or host actions for idle_hours() closes the party. Rows stay; nothing is deleted."""
@@ -1839,7 +1936,7 @@ def sweep_idle_parties(db: Session, now: datetime | None = None) -> list[int]:
     closed: list[int] = []
     rows = db.scalars(select(Party).where(Party.status.in_(OPEN))).all()
     for party in rows:
-        if auto_end_if_idle(db, party, activity, now):
+        if auto_end_after_start(db, party, now) or auto_end_if_idle(db, party, activity, now):
             closed.append(party.id)
     return closed
 

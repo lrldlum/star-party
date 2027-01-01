@@ -1,12 +1,55 @@
 // Pure forecast math and parsers. Kept free of React Native so unit tests can import it.
 
+export const SYNODIC_MONTH_DAYS = 29.530588853;
+const KNOWN_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+
+export type MoonPhaseName =
+  | "new"
+  | "waxing-crescent"
+  | "first-quarter"
+  | "waxing-gibbous"
+  | "full"
+  | "waning-gibbous"
+  | "last-quarter"
+  | "waning-crescent";
+
+export const MOON_PHASE_LABEL: Record<MoonPhaseName, string> = {
+  new: "New",
+  "waxing-crescent": "Waxing crescent",
+  "first-quarter": "First quarter",
+  "waxing-gibbous": "Waxing gibbous",
+  full: "Full",
+  "waning-gibbous": "Waning gibbous",
+  "last-quarter": "Last quarter",
+  "waning-crescent": "Waning crescent",
+};
+
+/** 0 = new moon, 0.25 = first quarter, 0.5 = full, 0.75 = last quarter. */
+export function moonPhaseCycle(when: Date = new Date()): number {
+  const days = (when.getTime() - KNOWN_NEW_MOON_MS) / 86400000;
+  return ((days % SYNODIC_MONTH_DAYS) + SYNODIC_MONTH_DAYS) % SYNODIC_MONTH_DAYS / SYNODIC_MONTH_DAYS;
+}
+
 export function moonIlluminationPercent(when: Date = new Date()): number {
-  const synodic = 29.530588853;
-  const knownNewMoon = Date.UTC(2000, 0, 6, 18, 14, 0);
-  const days = (when.getTime() - knownNewMoon) / 86400000;
-  const phase = ((days % synodic) + synodic) % synodic / synodic;
-  const illuminated = (1 - Math.cos(2 * Math.PI * phase)) / 2;
+  const illuminated = (1 - Math.cos(2 * Math.PI * moonPhaseCycle(when))) / 2;
   return Math.max(0, Math.min(100, Math.round(illuminated * 100)));
+}
+
+export function moonPhaseName(cycle: number): MoonPhaseName {
+  const p = ((cycle % 1) + 1) % 1;
+  if (p < 0.0625 || p >= 0.9375) return "new";
+  if (p < 0.1875) return "waxing-crescent";
+  if (p < 0.3125) return "first-quarter";
+  if (p < 0.4375) return "waxing-gibbous";
+  if (p < 0.5625) return "full";
+  if (p < 0.6875) return "waning-gibbous";
+  if (p < 0.8125) return "last-quarter";
+  return "waning-crescent";
+}
+
+export function moonIsWaxing(cycle: number): boolean {
+  const p = ((cycle % 1) + 1) % 1;
+  return p < 0.5;
 }
 
 const SEEING_ARCSEC = [0, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
@@ -71,17 +114,25 @@ export function formatForecast(input: {
   transparency?: string | null;
   seeing?: string | null;
   moon?: number | null;
+  moonCycle?: number | null;
   bortle?: number | null;
   locationLabel?: string;
   source?: "profile" | "gps" | "ip" | "none";
 }) {
+  const cycle = input.moonCycle ?? moonPhaseCycle();
+  const moonPct = input.moon ?? moonIlluminationPercent();
   return {
     cloud: input.cloud == null ? "—" : `${Math.round(input.cloud)}%`,
     transparency: input.transparency || "—",
     seeing: input.seeing || "—",
-    moon: `${input.moon ?? moonIlluminationPercent()}%`,
+    moon: `${moonPct}%`,
     bortle: input.bortle == null ? "—" : String(input.bortle),
     locationLabel: input.locationLabel || "Location needed",
     source: input.source || "none",
+    cloudPct: input.cloud == null ? null : Math.round(input.cloud),
+    moonPct,
+    moonCycle: cycle,
+    moonPhase: moonPhaseName(cycle),
+    bortleNum: input.bortle == null ? null : Number(input.bortle),
   };
 }

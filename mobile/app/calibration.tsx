@@ -1,10 +1,6 @@
-import { PhoneCalibration } from "../src/PhoneCalibration";
-import { TabErrorBoundary } from "../src/TabErrorBoundary";
+import { Redirect } from "expo-router";
 
+/** Calibration is edited from Gear chips. Old links land on that one entry point. */
 export default function CalibrationScreen() {
-  return (
-    <TabErrorBoundary name="Calibration">
-      <PhoneCalibration />
-    </TabErrorBoundary>
-  );
+  return <Redirect href="/asiair" />;
 }

@@ -52,9 +52,9 @@ test("rig rows keep imaging, uploading, idle and offline, with the approved opac
   assert.equal(byName.Jenna.status, "idle");
   assert.equal(byName.Jenna.opacity, 0.85);
   assert.equal(view.countsLabel, "2 imaging · 2 uploading · 1 idle · 1 offline");
-  const cloudy = dashboardState(payload([rig({ name: "Ridge", status: "clouds" }), rig({ name: "Unknown", status: "paused" })]), "host", NOW);
+  const cloudy = dashboardState(payload([rig({ name: "Deck OSC", status: "clouds" }), rig({ name: "Unknown", status: "paused" })]), "host", NOW);
   const cloudyByName = Object.fromEntries(cloudy.rigs.map((row) => [row.name, row]));
-  assert.equal(cloudyByName.Ridge.status, "clouds");
+  assert.equal(cloudyByName["Deck OSC"].status, "clouds");
   assert.equal(cloudyByName.Unknown.status, "offline");
 });
 

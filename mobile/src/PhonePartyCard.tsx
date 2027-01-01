@@ -19,6 +19,7 @@ export type PhoneParty = PartySummary & {
 };
 
 export function partyAction(party: PhoneParty, mine: boolean) {
+  if (browseBucket(party) === "past" || party.status === "closed" || party.state === "ended") return "View";
   if (mine || party.is_member) return "Resume";
   if (browseBucket(party) === "scheduled") return "Reserve";
   if (party.status === "live" || party.status === "voting") return "Join";
@@ -58,7 +59,7 @@ export function PhoneBrowseHero({
           {featured ? (
             <View style={hero.actions}>
               <Pressable style={[hero.join, { backgroundColor: amber }]} onPress={() => onJoin?.(featured)} accessibilityRole="button">
-                <Text style={[hero.joinText, { color: amberInk }]}>{featured.is_member || featured.is_host ? "Resume" : "Join as Rig"}</Text>
+                <Text style={[hero.joinText, { color: amberInk }]}>{browseBucket(featured) === "past" ? "View" : featured.is_member || featured.is_host ? "Resume" : "Join as Rig"}</Text>
               </Pressable>
               <Pressable style={[hero.view, night && hero.viewNight]} onPress={() => onView?.(featured)} accessibilityRole="button">
                 <Text style={[hero.viewText, { color: ink }]}>Watch Live</Text>
@@ -111,11 +112,11 @@ export function PhonePartyCard({
           </View>
         </View>
         <Text style={[styles.title, { color: ink }]} numberOfLines={1}>{title}</Text>
-        <Text style={[styles.sub, { color: muted }]} numberOfLines={1}>{targetHostLine(party)}</Text>
+        <Text style={[styles.sub, { color: muted }]} numberOfLines={2}>{targetHostLine(party)}</Text>
       </Pressable>
       {starts ? <Text style={[styles.meta, { color: muted }]} testID={`${testID ?? `party-card-${party.id}`}-starts`}>{starts}</Text> : null}
       <View style={styles.foot}>
-        <Text style={[styles.meta, { color: muted }]} numberOfLines={1}>{browseMetaLine(party)}{onRsvp ? ` · ${party.my_rsvp ? "Going" : "RSVP"}` : ""}</Text>
+        <Text style={[styles.meta, { color: muted, flex: 1 }]} numberOfLines={2}>{browseMetaLine(party)}{onRsvp ? ` · ${party.my_rsvp ? "Going" : "RSVP"}` : ""}</Text>
         <Pressable
           style={[styles.join, reserve ? styles.joinNeutral : styles.joinAcc, night && styles.joinNight]}
           onPress={reserve && onRsvp ? onRsvp : onPrimary}

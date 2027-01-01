@@ -56,6 +56,7 @@ const CANVAS_FILES = new Set([
   "sky.tsx", "masters.tsx", "master.tsx", "fields.tsx", "library.tsx",
   "sky-checker.tsx", "NightMode.tsx", "WalkupQrNative.tsx", "PartyRecapCard.tsx",
   "PartyLifecycle.tsx", "NightEmergenceExport.tsx", "SplashIntroOverlay.tsx",
+  "ProceduralSkyCanvas.tsx", "ConditionTileIcon.tsx", "DeviceArt.tsx", "connect.tsx",
 ]);
 
 test("Light Mode palette meets WCAG AA contrast on white and grouped surfaces", () => {
@@ -204,7 +205,7 @@ test("chat name colours meet WCAG on Light Mode white and Dark Mode canvas", () 
 
 test("app locks landscape and the seven tabs use split landscape layouts", () => {
   const appJson = JSON.parse(fs.readFileSync(path.join(MOBILE, "app.json"), "utf8"));
-  assert.equal(appJson.expo.orientation, "landscape");
+  assert.equal(appJson.expo.orientation, "default");
   const home = fs.readFileSync(path.join(MOBILE, "app/(tabs)/tonight.tsx"), "utf8");
   assert.match(home, /flexDirection: "row"/);
   assert.match(home, /Your Bench/);

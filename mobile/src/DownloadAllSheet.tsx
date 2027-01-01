@@ -89,11 +89,11 @@ export function DownloadAllSheet({ visible, onClose, stackId, server, headers, t
           <View style={st.table}>
             <Row on={groupOn} onPress={() => setGroupOn((g) => !g)} testID="dl-group"
               icon={<View style={st.groupIco}><Icon name="layers" size={16} color={colors.pri} /></View>}
-              title="Group master" sub={`${group.subs} subs · ${Math.round(group.minutes)} min · ${group.rigs} rigs`} size={group.bytes ? mb(group.bytes * f) : undefined} />
+              title="Group master" sub={`${group.subs === 1 ? "1 sub" : `${group.subs} subs`} · ${Math.round(group.minutes)} min · ${group.rigs === 1 ? "1 rig" : `${group.rigs} rigs`}`} size={group.bytes ? mb(group.bytes * f) : undefined} />
             {shown.map((m) => (
               <Row key={m.id} on={!off.has(m.member!)} onPress={() => toggle(m.member!)} testID={`dl-member-${m.member}`}
                 icon={<RigAvatar name={m.member_name ?? ""} photo={m.photo} size={34} />}
-                title={`${m.member_name}'s master${multi ? ` · ${m.channel}` : ""}`} sub={m.line ?? `${m.subs ?? 0} subs`}
+                title={`${m.member_name}'s master${multi ? ` · ${m.channel}` : ""}`} sub={m.line ?? `${(m.subs ?? 0) === 1 ? "1 sub" : `${m.subs ?? 0} subs`}`}
                 badge={m.calibrated ? { text: "Flats ✓" } : { text: "No flats", warn: true }} size={m.bytes ? mb(m.bytes * f) : undefined} />
             ))}
             {hidden.length && !more ? (
